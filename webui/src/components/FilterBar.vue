@@ -43,7 +43,7 @@ const hierarchyLabel = computed(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px var(--gutter) 12px;
+  padding: 8px var(--gutter) 10px;
 }
 
 /* On a narrow window the filters scroll sideways in one row instead of

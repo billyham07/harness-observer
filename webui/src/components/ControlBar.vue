@@ -96,7 +96,7 @@ const intervalOptions = computed(() => [
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px var(--gutter) 0;
+  padding: 10px var(--gutter) 0;
 }
 
 .spacer {

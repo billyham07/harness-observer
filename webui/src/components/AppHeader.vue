@@ -11,11 +11,8 @@ const { status, label, tone } = useRefresh()
 const { choice, cycle } = useTheme()
 const themeIcon = computed(() => (choice.value === 'light' ? 'sun' : choice.value === 'dark' ? 'moon' : 'auto'))
 const themeLabel = computed(() => `${t('theme.title')}: ${t(`theme.${choice.value}` as 'theme.auto')}`)
+const wide = computed(() => state.view === 'sessions')
 
-/**
- * Which build is answering and which store it reads. Provenance, not a
- * headline: it rides in the freshness tooltip instead of taking a column.
- */
 const statusTitle = computed(() => {
   const lines = [t('status.title')]
   if (status.value?.db) lines.push(`${t('status.db')}: ${status.value.db}`)
@@ -28,60 +25,77 @@ const statusTitle = computed(() => {
 </script>
 
 <template>
-  <!-- Two pages do not need a sidebar. The brand ink carries one bar: who
-       this is, where you are, how fresh the numbers are. -->
   <header class="appbar">
-    <div class="brand">
-      <!-- The mark is the colour key: four stripes in bucket order, the same
-           four hues every bar and every legend uses. Learn it once here. -->
-      <span class="mark" aria-hidden="true">
-        <i v-for="s in SERIES" :key="s.bucket" :style="{ background: `var(${s.cssVar})` }" />
-      </span>
-      <span class="wordmark">harness-observer</span>
-    </div>
+    <div class="appbar-inner" :class="{ wide }">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <i v-for="s in SERIES" :key="s.bucket" :style="{ background: `var(${s.cssVar})` }" />
+        </span>
+        <span class="wordmark">harness-observer</span>
+      </div>
 
-    <nav class="nav" :aria-label="t('nav.aria')">
-      <a href="/" :aria-current="state.view === 'overview' ? 'page' : undefined" @click.prevent="navigate('overview')">
-        {{ t('nav.overview') }}
-      </a>
-      <a href="/logs" :aria-current="state.view === 'logs' ? 'page' : undefined" @click.prevent="navigate('logs')">
-        {{ t('nav.logs') }}
-      </a>
-    </nav>
+      <nav class="nav" :aria-label="t('nav.aria')">
+        <a href="/" :aria-current="state.view === 'overview' ? 'page' : undefined" @click.prevent="navigate('overview')">
+          {{ t('nav.overview') }}
+        </a>
+        <a
+          href="/sessions"
+          :aria-current="state.view === 'sessions' ? 'page' : undefined"
+          @click.prevent="navigate('sessions')"
+        >
+          {{ t('nav.sessions') }}
+        </a>
+        <a href="/logs" :aria-current="state.view === 'logs' ? 'page' : undefined" @click.prevent="navigate('logs')">
+          {{ t('nav.logs') }}
+        </a>
+      </nav>
 
-    <div class="spacer" />
+      <div class="spacer" />
 
-    <!-- Freshness lives in the bar, not in the toolbar: it answers a question
-         people have continuously, not one they act on. -->
-    <div class="status" :class="tone" :title="statusTitle" role="status">
-      <span class="dot" aria-hidden="true" />
-      <span class="status-text">{{ label }}</span>
-    </div>
+      <div class="status" :class="tone" :title="statusTitle" role="status">
+        <span class="dot" aria-hidden="true" />
+        <span class="status-text">{{ label }}</span>
+      </div>
 
-    <div class="utils">
-      <button type="button" class="util lang" :title="t('lang.title')" :aria-label="t('lang.title')" @click="toggleLang()">
-        {{ currentLang === 'zh' ? '中' : 'EN' }}
-      </button>
-      <button type="button" class="util" :title="themeLabel" :aria-label="themeLabel" @click="cycle()">
-        <Icon :name="themeIcon" />
-      </button>
+      <div class="utils">
+        <button
+          type="button"
+          class="util lang"
+          :title="t('lang.title')"
+          :aria-label="t('lang.title')"
+          @click="toggleLang()"
+        >
+          {{ currentLang === 'zh' ? '中' : 'EN' }}
+        </button>
+        <button type="button" class="util" :title="themeLabel" :aria-label="themeLabel" @click="cycle()">
+          <Icon :name="themeIcon" />
+        </button>
+      </div>
     </div>
   </header>
 </template>
 
 <style scoped>
 .appbar {
-  display: flex;
-  align-items: center;
-  gap: 28px;
-  height: 52px;
-  padding: 0 var(--gutter);
-  background: var(--brand);
-  color: var(--on-brand);
+  flex: none;
+  background: var(--topbar-bg);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+  z-index: 40;
 }
 
-.appbar :focus-visible {
-  outline-color: var(--on-brand);
+.appbar-inner {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  height: 54px;
+  padding: 0 var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.appbar-inner.wide {
+  max-width: none;
 }
 
 .brand {
@@ -95,62 +109,50 @@ const statusTitle = computed(() => {
   display: flex;
   gap: 2px;
   width: 16px;
-  height: 20px;
+  height: 18px;
 }
 
 .mark i {
   flex: 1;
-  border-radius: 1px;
+  border-radius: 2px;
 }
 
 .wordmark {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  color: var(--ink);
 }
 
-/* Tabs on the bar: the current page is marked by a rule along the bar's
- * bottom edge, the same way the breakdown tabs mark their cut. */
 .nav {
   display: flex;
-  align-self: stretch;
+  align-items: center;
   gap: 4px;
 }
 
 .nav a {
-  position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  height: 32px;
   padding: 0 12px;
-  color: var(--on-brand-muted);
+  border-radius: var(--r-2);
+  color: var(--ink-2);
   text-decoration: none;
-  font-size: 14px;
-  font-weight: 550;
-  transition: color 0.12s ease;
-}
-
-.nav a::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 0;
-  height: 3px;
-  border-radius: 2px 2px 0 0;
-  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .nav a:hover {
-  color: var(--on-brand);
+  background: var(--surface-2);
+  color: var(--accent);
 }
 
 .nav a[aria-current='page'] {
-  color: var(--on-brand);
-  font-weight: 650;
-}
-
-.nav a[aria-current='page']::after {
-  background: var(--on-brand);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .spacer {
@@ -158,12 +160,16 @@ const statusTitle = computed(() => {
 }
 
 .status {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  font-size: 12.5px;
-  color: var(--on-brand-muted);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--muted);
   cursor: default;
 }
 
@@ -178,20 +184,29 @@ const statusTitle = computed(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--on-brand-muted);
+  background: var(--faint);
 }
 
 .status.ok .dot {
-  background: var(--brand-ok);
+  background: var(--ok);
 }
-.status.failed .dot {
-  background: var(--brand-error);
-}
+
 .status.failed {
-  color: var(--brand-error-text);
+  background: var(--error-soft);
+  color: var(--error);
 }
+
+.status.failed .dot {
+  background: var(--error);
+}
+
+.status.running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .status.running .dot {
-  background: var(--on-brand);
+  background: var(--accent);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
@@ -207,9 +222,8 @@ const statusTitle = computed(() => {
 
 .utils {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   flex: none;
-  margin-left: -12px;
 }
 
 .util {
@@ -219,31 +233,31 @@ const statusTitle = computed(() => {
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--line);
   border-radius: var(--r-2);
-  background: transparent;
-  color: var(--on-brand-muted);
+  background: var(--surface);
+  color: var(--ink-2);
   cursor: pointer;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .util:hover {
-  background: var(--brand-hover);
-  color: var(--on-brand);
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: var(--accent);
 }
 
 .lang {
-  font-size: 12.5px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 700;
 }
 
-/* On a narrow window the freshness keeps its dot and gives up its words;
- * the full line is still in the tooltip and the screen reader text. */
-@media (max-width: 760px) {
-  .appbar {
-    gap: 16px;
+@media (max-width: 820px) {
+  .appbar-inner {
+    gap: 12px;
   }
   .status-text {
     position: absolute;
@@ -252,12 +266,12 @@ const statusTitle = computed(() => {
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .utils {
-    margin-left: -8px;
+  .status {
+    padding: 0 8px;
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .wordmark {
     display: none;
   }

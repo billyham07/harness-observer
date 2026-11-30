@@ -1,9 +1,9 @@
 import { computed, reactive, watch } from 'vue'
 import type { LocationQuery, Router } from 'vue-router'
-import { FACET_DIMS, type BucketName, type FacetDim } from '@/api/types'
+import { FACET_DIMS, type BucketName, type FacetDim, type SessionSort } from '@/api/types'
 import { isPresetKey, presetRange } from '@/lib/time'
 
-export type View = 'overview' | 'logs'
+export type View = 'overview' | 'sessions' | 'logs'
 
 /**
  * The window a fresh visit opens on. It is a named preset, so it is evaluated
@@ -28,6 +28,11 @@ export interface QueryState {
   logsPage: number
   logsPageSize: number
   logsSession: string
+  sessionsPage: number
+  sessionsPageSize: number
+  sessionsSearch: string
+  sessionsSort: SessionSort
+  sessionsTitledOnly: boolean
 }
 
 const emptyFacets = () =>
@@ -45,9 +50,14 @@ export const state = reactive<QueryState>({
   logsPage: 1,
   logsPageSize: 50,
   logsSession: '',
+  sessionsPage: 1,
+  sessionsPageSize: 50,
+  sessionsSearch: '',
+  sessionsSort: 'recent',
+  sessionsTitledOnly: false,
 })
 
-const pathFor = (view: View) => (view === 'logs' ? '/logs' : '/')
+const pathFor = (view: View) => (view === 'logs' ? '/logs' : view === 'sessions' ? '/sessions' : '/')
 
 const asArray = (v: unknown): string[] =>
   (Array.isArray(v) ? v : v === null || v === undefined ? [] : [v]).filter(
@@ -71,6 +81,7 @@ export function filterParams(): URLSearchParams {
   for (const s of state.sel) p.append('sel', s)
   for (const dim of FACET_DIMS) for (const v of state.facets[dim]) p.append(dim, v)
   if (state.view === 'logs' && state.logsSession) p.set('session', state.logsSession)
+  if (state.view === 'sessions' && state.sessionsSearch) p.set('q', state.sessionsSearch)
   return p
 }
 
@@ -82,6 +93,7 @@ export function queryObject(): Record<string, string | string[]> {
   if (state.sel.length) query.sel = [...state.sel]
   for (const dim of FACET_DIMS) if (state.facets[dim].length) query[dim] = [...state.facets[dim]]
   if (state.view === 'logs' && state.logsSession) query.session = state.logsSession
+  if (state.view === 'sessions' && state.sessionsSearch) query.q = state.sessionsSearch
   // Every named preset is written, 'all' included: an address with no range
   // at all means the default window, so "all time" has to say so.
   if (state.preset && state.preset !== 'custom') query.preset = state.preset
@@ -91,6 +103,12 @@ export function queryObject(): Record<string, string | string[]> {
   if (state.view === 'logs') {
     if (state.logsPage > 1) query.page = String(state.logsPage)
     if (state.logsPageSize !== 50) query.page_size = String(state.logsPageSize)
+  }
+  if (state.view === 'sessions') {
+    if (state.sessionsSort !== 'recent') query.sort = state.sessionsSort
+    if (state.sessionsTitledOnly) query.titled_only = '1'
+    if (state.sessionsPage > 1) query.page = String(state.sessionsPage)
+    if (state.sessionsPageSize !== 50) query.page_size = String(state.sessionsPageSize)
   }
   return query
 }
@@ -104,7 +122,8 @@ export function queryObject(): Record<string, string | string[]> {
  * range at all opens on DEFAULT_PRESET.
  */
 export function readQuery(path: string, query: LocationQuery, now: Date = new Date()) {
-  state.view = path.replace(/\/+$/, '') === '/logs' ? 'logs' : 'overview'
+  const clean = path.replace(/\/+$/, '')
+  state.view = clean === '/logs' ? 'logs' : clean === '/sessions' ? 'sessions' : 'overview'
   state.from = first(query.from)
   state.to = first(query.to)
 
@@ -135,10 +154,23 @@ export function readQuery(path: string, query: LocationQuery, now: Date = new Da
   if (Number.isFinite(interval) && interval > 0) state.interval = interval
 
   const page = parseInt(first(query.page), 10)
-  state.logsPage = Number.isFinite(page) && page > 0 ? page : 1
+  const validPage = Number.isFinite(page) && page > 0 ? page : 1
   const size = parseInt(first(query.page_size), 10)
-  state.logsPageSize = size === 20 || size === 100 ? size : 50
-  state.logsSession = first(query.session)
+  const validSize = size === 20 || size === 100 ? size : 50
+  if (state.view === 'sessions') {
+    state.sessionsPage = validPage
+    state.sessionsPageSize = validSize
+    state.sessionsSearch = first(query.q)
+    const sort = first(query.sort)
+    state.sessionsSort = (['recent', 'tokens', 'turns', 'title'] as const).includes(sort as SessionSort)
+      ? (sort as SessionSort)
+      : 'recent'
+    state.sessionsTitledOnly = first(query.titled_only) === '1'
+  } else {
+    state.logsPage = validPage
+    state.logsPageSize = validSize
+    state.logsSession = first(query.session)
+  }
 }
 
 /**
@@ -168,7 +200,9 @@ export const hasFilters = computed(
     rangeChanged.value ||
     state.sel.length > 0 ||
     FACET_DIMS.some((d) => state.facets[d].length > 0) ||
-    !!state.logsSession,
+    !!state.logsSession ||
+    !!state.sessionsSearch ||
+    state.sessionsTitledOnly,
 )
 
 /* ------------------------------------------------------------ router sync */
@@ -197,6 +231,27 @@ export function navigate(view: View) {
   if (state.view === view) return
   state.view = view
   state.logsPage = 1
+  state.sessionsPage = 1
+  lastWritten = intended()
+  void router.push(lastWritten)
+}
+
+/** Jump directly from a session row to its turn-level logs, keeping the range. */
+export function openSessionLogs(sessionId: string) {
+  if (!router) return
+  state.logsSession = sessionId.trim()
+  state.logsPage = 1
+  state.view = 'logs'
+  lastWritten = intended()
+  void router.push(lastWritten)
+}
+
+/** Jump from a log event back to its session in the Sessions workbench. */
+export function openSessionView(sessionId: string) {
+  if (!router) return
+  state.sessionsSearch = sessionId.trim()
+  state.sessionsPage = 1
+  state.view = 'sessions'
   lastWritten = intended()
   void router.push(lastWritten)
 }
@@ -280,6 +335,35 @@ export function setLogsSession(session: string) {
   commit()
 }
 
+export function setSessionsSearch(term: string) {
+  state.sessionsSearch = term.trim()
+  state.sessionsPage = 1
+  commit()
+}
+
+export function setSessionsSort(sort: SessionSort) {
+  state.sessionsSort = sort
+  state.sessionsPage = 1
+  commit()
+}
+
+export function setSessionsTitledOnly(on: boolean) {
+  state.sessionsTitledOnly = on
+  state.sessionsPage = 1
+  commit()
+}
+
+export function setSessionsPage(page: number) {
+  state.sessionsPage = Math.max(1, page)
+  commit()
+}
+
+export function setSessionsPageSize(size: number) {
+  state.sessionsPageSize = size
+  state.sessionsPage = 1
+  commit()
+}
+
 /** Reset clears every filter and returns the range to the default window, and
  * nothing else: theme, language and the open page are the user's, not the
  * query's. */
@@ -293,5 +377,9 @@ export function resetFilters(now: Date = new Date()) {
   state.facets = emptyFacets()
   state.logsPage = 1
   state.logsSession = ''
+  state.sessionsPage = 1
+  state.sessionsSearch = ''
+  state.sessionsSort = 'recent'
+  state.sessionsTitledOnly = false
   commit()
 }

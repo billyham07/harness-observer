@@ -4,6 +4,7 @@ import type { QueryRow } from '@/api/types'
 import { t, type StringKey } from '@/i18n'
 import { exact, fmt, money } from '@/lib/format'
 import { ALL_COLUMNS, columnValue, type Column } from '@/lib/columns'
+import { harnessBadgeClass } from '@/lib/harness'
 import { COVERAGE_FLOOR, costKnown, costPriced } from '@/composables/usePricing'
 import Icon from './Icon.vue'
 
@@ -18,8 +19,6 @@ const sorted = computed(() => {
   const { key, dir } = sort.value
   const rows = [...props.rows]
   if (props.dims.includes(key)) {
-    // A dimension sorts by name; ascending reads top-down alphabetically, so
-    // the arrow and the order agree.
     return rows.sort(
       (a, b) => ((a.group ?? {})[key] || '').localeCompare((b.group ?? {})[key] || '') * dir * -1,
     )
@@ -41,7 +40,6 @@ const ariaSort = (key: string) =>
 function cellText(col: Column, row: QueryRow): string {
   const value = columnValue(col, row)
   if (col.format) return col.format(value, row)
-  // A row the catalog could not price has an unknown cost, not a zero one.
   if (col.money) return costKnown(row) ? money(value, col.digits ?? 2) : '–'
   return fmt(value)
 }
@@ -94,7 +92,14 @@ const isPartial = (col: Column, row: QueryRow) =>
               class="bar"
               :style="{ width: `${((100 * Number(row.observed_tokens || 0)) / maxObserved).toFixed(2)}%` }"
             />
-            <span class="v" :class="{ unknown: !(row.group ?? {})[dim] }">{{
+            <span
+              v-if="dim === 'harness' && (row.group ?? {})[dim]"
+              class="v"
+              :class="harnessBadgeClass((row.group ?? {})[dim])"
+            >
+              {{ (row.group ?? {})[dim] }}
+            </span>
+            <span v-else class="v" :class="{ unknown: !(row.group ?? {})[dim] }">{{
               (row.group ?? {})[dim] || t('none')
             }}</span>
           </td>

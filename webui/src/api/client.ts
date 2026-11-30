@@ -7,6 +7,8 @@ import type {
   PricingOverride,
   PricingResponse,
   QueryResponse,
+  SessionPage,
+  SessionTranscript,
   UnpricedModel,
 } from './types'
 
@@ -79,6 +81,17 @@ export const api = {
 
   logs: (params: URLSearchParams, extra: Record<string, Param>, signal?: AbortSignal) =>
     getJSON<LogPage>('/api/logs', params, extra, signal),
+
+  sessions: (params: URLSearchParams, extra: Record<string, Param>, signal?: AbortSignal) =>
+    getJSON<SessionPage>('/api/sessions', params, extra, signal),
+
+  sessionTranscript: (harness: string, sessionId: string, signal?: AbortSignal) =>
+    getJSON<SessionTranscript>(
+      '/api/sessions/transcript',
+      new URLSearchParams(),
+      { harness, session_id: sessionId },
+      signal,
+    ),
 
   pricing: (params: URLSearchParams, signal?: AbortSignal) =>
     getJSON<PricingResponse>('/api/pricing', params, {}, signal).catch(

@@ -9,15 +9,6 @@ import { costKnown, costPartial, costPriced, usePricing } from '@/composables/us
 const props = defineProps<{ row: QueryRow | null }>()
 const { status } = usePricing()
 
-/**
- * The period's tokens as an itemised bill: one line per bucket with its
- * quantity, its share of the tokens and of the cost side by side, the amount,
- * and the effective rate. The last column is the reading this section exists
- * for. Relative cost (share of cost ÷ share of tokens) says outright what
- * two stacked bars only implied: cache read can be nearly every token and
- * still be cheap per token, while output is a sliver of the tokens and a
- * large slice of the bill.
- */
 interface Line {
   bucket: string
   label: string
@@ -60,9 +51,7 @@ const averageRate = computed(() =>
   priced.value && tokenTotal.value > 0 ? (costTotal.value / tokenTotal.value) * 1e6 : null,
 )
 
-/** Shares are drawn on the full 0–100% scale; a sliver keeps a hairline so
- * it is visibly present rather than absent. */
-const width = (share: number) => (share <= 0 ? '0%' : `max(2px, ${(share * 100).toFixed(3)}%)`)
+const width = (share: number) => (share <= 0 ? '0%' : `max(3px, ${(share * 100).toFixed(3)}%)`)
 
 const weightText = (w: number | null) => {
   if (w === null) return '–'
@@ -71,7 +60,6 @@ const weightText = (w: number | null) => {
   return `×${w.toFixed(2)}`
 }
 
-/** Where the dollar figures came from, in one readable line. */
 const provenance = computed(() => {
   if (!status.value) return t('cost.unavailable')
   const parts = [t('cost.disclaimer')]
@@ -94,8 +82,10 @@ const provenance = computed(() => {
 <template>
   <section class="panel anatomy">
     <div class="panel-head">
-      <h2>{{ t('panel.anatomy') }}</h2>
-      <span class="muted">{{ t('panel.anatomy.sub') }}</span>
+      <div class="head-title">
+        <h2>{{ t('panel.anatomy') }}</h2>
+        <span class="muted">{{ t('panel.anatomy.sub') }}</span>
+      </div>
     </div>
 
     <div v-if="!tokenTotal" class="empty">{{ t('empty.range') }}</div>
@@ -121,8 +111,6 @@ const provenance = computed(() => {
             </td>
             <td class="num" :title="exact(line.tokens)">{{ fmt(line.tokens) }}</td>
             <td class="shares">
-              <!-- Two readings of one bucket on one scale: the pale bar is its
-                   share of the tokens, the solid bar its share of the cost. -->
               <div class="share-row">
                 <span class="share-k">{{ t('anatomy.tokens') }}</span>
                 <span class="track">
@@ -169,25 +157,35 @@ const provenance = computed(() => {
       </table>
     </div>
 
-    <p v-if="tokenTotal && priced" class="panel-note read">{{ t('anatomy.read') }}</p>
-    <p class="panel-note">{{ provenance }}</p>
+    <div class="notes">
+      <p v-if="tokenTotal && priced" class="panel-note read">{{ t('anatomy.read') }}</p>
+      <p class="panel-note">{{ provenance }}</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
+.head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .bill {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .bill th {
-  padding: 6px 12px 8px;
-  border-bottom: 1px solid var(--ink);
+  padding: 9px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-strong);
   font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--ink-2);
   text-align: right;
   white-space: nowrap;
 }
@@ -198,20 +196,14 @@ const provenance = computed(() => {
 
 .bill td {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line);
   text-align: right;
   white-space: nowrap;
   vertical-align: middle;
 }
 
-.bill th:first-child,
-.bill td:first-child {
-  padding-left: 0;
-}
-
-.bill th:last-child,
-.bill td:last-child {
-  padding-right: 0;
+.bill tbody tr:hover td {
+  background: var(--surface-subtle);
 }
 
 .bill td.text {
@@ -226,11 +218,9 @@ const provenance = computed(() => {
   color: var(--ink);
 }
 
-/* The share column takes whatever width the figures leave: it is the one
- * place in the row that is a picture rather than a number. */
 .shares-head,
 .shares {
-  width: 46%;
+  width: 44%;
   min-width: 220px;
 }
 
@@ -240,36 +230,38 @@ const provenance = computed(() => {
 
 .share-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 52px;
+  grid-template-columns: 52px minmax(0, 1fr) 52px;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   line-height: 1.5;
 }
 
 .share-k {
-  font-size: 11.5px;
-  color: var(--faint);
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .track {
   position: relative;
-  height: 8px;
-  border-radius: 4px;
+  height: 7px;
+  border-radius: 999px;
   background: var(--surface-2);
+  overflow: hidden;
 }
 
 .fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 4px;
+  border-radius: 999px;
 }
 
 .fill.pale {
-  opacity: 0.38;
+  opacity: 0.4;
 }
 
 .share-v {
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ink);
   text-align: right;
 }
@@ -281,7 +273,7 @@ const provenance = computed(() => {
 }
 
 .weight {
-  font-weight: 650;
+  font-weight: 700;
   color: var(--muted);
 }
 
@@ -289,22 +281,25 @@ const provenance = computed(() => {
   color: var(--ink);
 }
 
-/* The total closes on a double rule, like the summary above it. */
 .bill tfoot td {
-  padding-top: 10px;
-  border-top: 3px double var(--ink);
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border-top: 2px solid var(--line-strong);
   border-bottom: 0;
-  font-weight: 650;
+  font-weight: 700;
   color: var(--ink);
 }
 
-.read {
-  padding-top: 14px;
-  color: var(--muted);
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-/* On a narrow window the rate column goes first: relative cost already says
- * which bucket is expensive per token, and the share bars need the width. */
+.read {
+  color: var(--ink-2);
+}
+
 @media (max-width: 900px) {
   .bill .rate {
     display: none;

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { QueryRow } from '@/api/types'
-import { t, type StringKey } from '@/i18n'
+import { t } from '@/i18n'
 import { exact, fmt, money, pct, ratioPct } from '@/lib/format'
+import { SERIES } from '@/lib/palette'
 import { costKnown, costPartial, costPriced } from '@/composables/usePricing'
 
 const props = defineProps<{ row: QueryRow | null }>()
@@ -13,312 +14,245 @@ const known = computed(() => costKnown(props.row))
 const partial = computed(() => costPartial(props.row))
 const coverage = computed(() => Number(r.value.pricing_coverage_ratio || 0))
 
-/**
- * The period is read like a statement: two totals closed by a double rule,
- * then itemised lines grouped the way the question is asked — how much was
- * used, how much work it was, and how much of it a price list could cover.
- * Ten identically weighted tiles is a wall; a summary is something you read
- * down.
- */
-const observed = computed(() => ({
-  value: fmt(r.value.observed_tokens),
-  sub: t('kpi.observed.sub', { n: exact(r.value.observed_tokens) }),
-}))
+const totalTokens = computed(() => Number(r.value.observed_tokens || 0))
+const bucketSegments = computed(() => {
+  const total = totalTokens.value
+  if (total <= 0) return []
+  return SERIES.map((s) => {
+    const val = Number(props.row?.[s.tokens] || 0)
+    return {
+      bucket: s.bucket,
+      label: t(s.label),
+      cssVar: s.cssVar,
+      value: val,
+      width: `${((val / total) * 100).toFixed(2)}%`,
+    }
+  }).filter((seg) => seg.value > 0)
+})
 
-const cost = computed(() => {
+const costSummary = computed(() => {
   if (!priced.value) return { value: '–', sub: t('kpi.estCost.none') }
   if (!known.value) return { value: '–', sub: t('kpi.estCost.unpriced') }
   return {
     value: money(r.value.estimated_api_cost_usd),
-    sub: partial.value
-      ? t('kpi.estCost.partial', { n: ratioPct(coverage.value) })
-      : t('kpi.estCost.sub'),
+    sub: partial.value ? t('kpi.estCost.partial', { n: ratioPct(coverage.value) }) : t('kpi.estCost.sub'),
   }
 })
 
-interface Line {
-  key: string
-  label: string
-  value: string
-  note?: string
-  title?: string
-  warn?: boolean
-}
+const cacheHitRatio = computed(() => {
+  const prompt = Number(r.value.prompt_tokens || 0)
+  const read = Number(r.value.cache_read_tokens || 0)
+  return prompt > 0 ? Math.min(1, read / prompt) : 0
+})
 
-interface Group {
-  key: string
-  title: StringKey
-  lines: Line[]
-}
-
-const groups = computed<Group[]>(() => [
-  {
-    key: 'usage',
-    title: 'summary.usage',
-    lines: [
-      { key: 'freshInput', label: t('kpi.freshInput'), value: fmt(r.value.input_tokens), title: exact(r.value.input_tokens) },
-      {
-        key: 'cacheHit',
-        label: t('kpi.cacheHit'),
-        value: pct(r.value.cache_read_tokens, r.value.prompt_tokens),
-        note: t('kpi.cacheHit.sub'),
-      },
-      { key: 'output', label: t('kpi.output'), value: fmt(r.value.output_tokens), title: exact(r.value.output_tokens) },
-      {
-        key: 'reasoning',
-        label: t('kpi.reasoning'),
-        value: fmt(r.value.reasoning_tokens),
-        note: t('kpi.reasoning.sub'),
-        title: exact(r.value.reasoning_tokens),
-      },
-    ],
-  },
-  {
-    key: 'activity',
-    title: 'summary.activity',
-    lines: [
-      {
-        key: 'sessions',
-        label: t('kpi.sessions'),
-        value: exact(r.value.sessions),
-        note: t('kpi.sessions.sub', {
-          n: (Number(r.value.turns || 0) / Math.max(1, Number(r.value.sessions || 0))).toFixed(1),
-        }),
-      },
-      { key: 'turns', label: t('kpi.turns'), value: exact(r.value.turns) },
-      {
-        key: 'toolCalls',
-        label: t('kpi.toolCalls'),
-        value: exact(r.value.tool_calls),
-        note: t('kpi.toolCalls.sub', { n: exact(r.value.tool_errors) }),
-      },
-    ],
-  },
-  {
-    key: 'pricing',
-    title: 'summary.pricing',
-    lines: [
-      {
-        key: 'coverage',
-        label: t('kpi.coverage'),
-        value: priced.value ? ratioPct(coverage.value) : '–',
-        title: t('kpi.coverage.tip'),
-        warn: partial.value,
-      },
-      {
-        key: 'unpriced',
-        label: t('summary.unpriced'),
-        value: priced.value ? fmt(r.value.unpriced_tokens) : '–',
-        title: priced.value ? exact(r.value.unpriced_tokens) : undefined,
-        warn: partial.value,
-      },
-    ],
-  },
-])
+const turnsPerSession = computed(() =>
+  (Number(r.value.turns || 0) / Math.max(1, Number(r.value.sessions || 0))).toFixed(1),
+)
 </script>
 
 <template>
-  <section class="panel summary" :aria-label="t('kpis.aria')">
-    <div class="panel-head">
-      <h2>{{ t('summary.head') }}</h2>
-    </div>
-
-    <div class="totals">
-      <div class="total">
-        <div class="total-label">{{ t('kpi.observed') }}</div>
-        <div class="amount num" :title="exact(r.observed_tokens)">{{ observed.value }}</div>
-        <div class="total-sub num">{{ observed.sub }}</div>
-      </div>
-      <div class="total cost" :class="{ partial }" :title="t('kpi.estCost.tip')">
-        <div class="total-label">
-          {{ t('kpi.estCost') }}<span v-if="partial" class="flag" aria-hidden="true">*</span>
+  <section class="kpi-section" :aria-label="t('kpis.aria')">
+    <div class="spotlight-grid">
+      <article class="kpi-card tone-tokens">
+        <div class="kpi-head">
+          <span class="kpi-label">{{ t('kpi.observed') }}</span>
+          <span class="kpi-pill num">{{ exact(r.turns) }} {{ t('kpi.turns') }}</span>
         </div>
-        <div class="amount num">{{ cost.value }}</div>
-        <div class="total-sub">{{ cost.sub }}</div>
-        <!-- Coverage rides with the estimate it qualifies. A dollar figure and
-             the share of tokens behind it are one reading, not two. -->
+        <div class="kpi-value num" :title="exact(r.observed_tokens)">{{ fmt(r.observed_tokens) }}</div>
+        <div class="kpi-meta num">
+          {{ t('kpi.freshInput') }} {{ fmt(r.input_tokens) }} · {{ t('kpi.output') }} {{ fmt(r.output_tokens) }}
+        </div>
+        <div class="kpi-bar" aria-hidden="true">
+          <span
+            v-for="seg in bucketSegments"
+            :key="seg.bucket"
+            :style="{ width: seg.width, background: `var(${seg.cssVar})` }"
+            :title="`${seg.label}: ${exact(seg.value)}`"
+          />
+        </div>
+      </article>
+
+      <article class="kpi-card tone-cost" :class="{ partial }" :title="t('kpi.estCost.tip')">
+        <div class="kpi-head">
+          <span class="kpi-label">
+            {{ t('kpi.estCost') }}<span v-if="partial" class="flag" aria-hidden="true">*</span>
+          </span>
+          <span v-if="priced" class="badge num" :class="partial ? 'badge-warn' : 'badge-accent'">
+            {{ ratioPct(coverage) }}
+          </span>
+        </div>
+        <div class="kpi-value num">{{ costSummary.value }}</div>
+        <div class="kpi-meta">{{ costSummary.sub }}</div>
         <div
           v-if="priced"
-          class="coverage"
+          class="kpi-bar"
           role="meter"
           :aria-label="t('kpi.coverage')"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="Math.round(coverage * 100)"
         >
-          <span class="coverage-fill" :style="{ width: `${Math.min(100, coverage * 100).toFixed(2)}%` }" />
+          <span
+            class="fill-cost"
+            :style="{ width: `${Math.min(100, coverage * 100).toFixed(2)}%` }"
+          />
         </div>
-      </div>
-    </div>
+      </article>
 
-    <div class="items">
-      <div v-for="group in groups" :key="group.key" class="group">
-        <h3 class="group-title">{{ t(group.title) }}</h3>
-        <div v-for="line in group.lines" :key="line.key" class="line" :class="{ warn: line.warn }" :title="line.title">
-          <span class="k">{{ line.label }}</span>
-          <span class="leader" aria-hidden="true" />
-          <span class="v num">{{ line.value || '0' }}</span>
-          <span v-if="line.note" class="note num">{{ line.note }}</span>
+      <article class="kpi-card tone-cache">
+        <div class="kpi-head">
+          <span class="kpi-label">{{ t('kpi.cacheHit') }}</span>
+          <span class="kpi-pill num">{{ fmt(r.cache_read_tokens) }}</span>
         </div>
-      </div>
+        <div class="kpi-value num">{{ pct(r.cache_read_tokens, r.prompt_tokens) }}</div>
+        <div class="kpi-meta num">
+          {{ t('series.write') }} {{ fmt(r.cache_write_tokens) }} · {{ t('kpi.reasoning') }} {{ fmt(r.reasoning_tokens) }}
+        </div>
+        <div class="kpi-bar" aria-hidden="true">
+          <span
+            class="fill-cache"
+            :style="{ width: `${(cacheHitRatio * 100).toFixed(2)}%` }"
+          />
+        </div>
+      </article>
+
+      <article class="kpi-card tone-activity">
+        <div class="kpi-head">
+          <span class="kpi-label">{{ t('kpi.sessions') }}</span>
+          <span
+            v-if="Number(r.tool_errors || 0) > 0"
+            class="badge badge-warn num"
+          >
+            {{ t('kpi.toolCalls.sub', { n: exact(r.tool_errors) }) }}
+          </span>
+        </div>
+        <div class="kpi-value num">{{ exact(r.sessions) }}</div>
+        <div class="kpi-meta num">
+          {{ t('kpi.sessions.sub', { n: turnsPerSession }) }} · {{ t('kpi.toolCalls') }} {{ exact(r.tool_calls) }}
+        </div>
+        <div v-if="priced && Number(r.unpriced_tokens || 0) > 0" class="kpi-foot num">
+          {{ t('summary.unpriced') }}: {{ fmt(r.unpriced_tokens) }}
+        </div>
+      </article>
     </div>
   </section>
 </template>
 
 <style scoped>
-.totals {
+.spotlight-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 3px double var(--ink);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.total {
-  position: relative;
-  padding: 4px 24px 18px 0;
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--r-3);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
 }
 
-.total + .total {
-  padding-left: 24px;
-  border-left: 1px solid var(--line);
+.kpi-card.tone-tokens {
+  border-top-color: var(--c-input);
 }
 
-.total-label {
-  font-size: 13px;
-  font-weight: 550;
+.kpi-card.tone-cost {
+  border-top-color: var(--accent);
+}
+
+.kpi-card.tone-cache {
+  border-top-color: var(--c-read);
+}
+
+.kpi-card.tone-activity {
+  border-top-color: var(--c-output);
+}
+
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.kpi-label {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
-/* The amount is the one place type is allowed to be loud. Tight tracking and
- * tabular figures keep it a measurement rather than a headline. */
-.amount {
-  margin-top: 4px;
-  font-size: 36px;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
+.kpi-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: var(--ink);
+  margin: 6px 0 4px;
 }
 
-.total-sub {
-  margin-top: 6px;
+.kpi-meta {
   font-size: 12px;
-  color: var(--faint);
+  color: var(--ink-2);
+  line-height: 1.45;
 }
 
-/* A partial estimate is footnoted, not alarmed: the asterisk and the dotted
- * rule say "this number has a qualifier", and colour stays with the data. */
-.cost.partial .amount {
-  text-decoration: underline dotted 2px;
-  text-decoration-color: var(--line);
-  text-underline-offset: 8px;
+.kpi-foot {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--warn);
 }
 
 .flag {
   margin-left: 2px;
-  color: var(--muted);
+  color: var(--warn);
 }
 
-.coverage {
-  position: absolute;
-  left: 24px;
-  right: 0;
-  bottom: 6px;
-  height: 3px;
-  background: var(--surface-3);
+.kpi-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: flex;
+  margin-top: auto;
+  padding-top: 0;
+  margin-top: 12px;
 }
 
-.coverage-fill {
+.kpi-bar > span {
   display: block;
   height: 100%;
-  background: var(--rule);
 }
 
-.items {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 40px;
-  padding-top: 16px;
+.fill-cost {
+  background: var(--accent);
+  border-radius: 999px;
 }
 
-.group {
-  margin: 0;
-  min-width: 0;
+.fill-cache {
+  background: var(--c-read);
+  border-radius: 999px;
 }
 
-.group-title {
-  margin: 0;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--ink);
-}
-
-/* An itemised line: label, a dotted leader, the figure flush right — the
- * layout a bill uses so the eye can run from a name to its amount. */
-.line {
-  display: grid;
-  grid-template-columns: auto minmax(12px, 1fr) auto;
-  align-items: baseline;
-  column-gap: 8px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 13.5px;
-}
-
-.line .k {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.leader {
-  align-self: end;
-  margin-bottom: 5px;
-  border-bottom: 1px dotted var(--line);
-}
-
-.line .v {
-  font-weight: 600;
-  color: var(--ink);
-  text-align: right;
-}
-
-.note {
-  grid-column: 1 / -1;
-  margin-top: 1px;
-  font-size: 11.5px;
-  color: var(--faint);
-}
-
-.line.warn .v {
-  text-decoration: underline dotted;
-  text-decoration-color: var(--warn);
-  text-underline-offset: 4px;
-}
-
-@media (max-width: 1000px) {
-  .items {
+@media (max-width: 1120px) {
+  .spotlight-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 20px;
   }
 }
 
 @media (max-width: 640px) {
-  .totals,
-  .items {
+  .spotlight-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .total + .total {
-    padding-left: 0;
-    padding-top: 14px;
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-  .coverage {
-    left: 0;
-  }
-  .amount {
-    font-size: 30px;
   }
 }
 </style>

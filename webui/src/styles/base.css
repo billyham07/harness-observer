@@ -1,6 +1,5 @@
-/* Element defaults and the handful of primitives more than one component
- * needs. Anything owned by a single component lives in that component's
- * scoped block instead, which is the whole reason this file stays short. */
+/* Shared element defaults and report primitives.
+ * Component-owned rules live in each component's <style scoped> block. */
 
 *,
 *::before,
@@ -18,20 +17,20 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 14px/1.5 var(--sans);
+  font: 14px/1.55 var(--sans);
   caret-color: var(--focus);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--focus) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--ink);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 :focus-visible {
@@ -52,9 +51,10 @@ a {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   margin: 0;
-  font-weight: 650;
+  font-weight: 700;
   text-wrap: balance;
 }
 
@@ -64,33 +64,27 @@ svg.icon {
   height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* --- voice ------------------------------------------------------------- */
+/* --- typography helpers ------------------------------------------------ */
 
-/* Recessive labels: sentence case, readable, never competing with a reading. */
 .eyebrow {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
-/* Every figure is set with tabular numerals, so a column of digits lines up
- * and a value never changes width as it ticks. The face stays the interface
- * face: these are line items, not terminal output. */
 .num {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
 }
 
-/* Identifiers and paths are the one place monospace earns its keep: they are
- * copied, compared character by character, and never read as quantities. */
 .code {
   font-family: var(--mono);
-  font-size: 0.92em;
+  font-size: 0.9em;
 }
 
 .muted {
@@ -101,53 +95,35 @@ svg.icon {
   color: var(--faint);
 }
 
-/* An unrecorded value stays visible as unknown instead of being folded into a
- * neighbouring one, so it is styled, not hidden. */
 .unknown {
   color: var(--faint);
   font-style: italic;
 }
 
-.page-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-}
+/* --- report section cards ---------------------------------------------- */
 
-.page-head h1 {
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-}
-
-.page-head p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--faint);
-}
-
-/* --- sections ---------------------------------------------------------- */
-
-/* A section of the statement: it opens on a heavy rule in the brand ink and
- * sits directly on the sheet. No box, no shadow — the rule is the container. */
 .panel {
-  border-top: 2px solid var(--rule);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  padding: 20px 24px;
+  box-shadow: var(--shadow-sm);
 }
 
 .panel-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 12px 0 14px;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 .panel-head h2 {
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink);
 }
@@ -157,21 +133,111 @@ svg.icon {
 }
 
 .panel-note {
-  max-width: 96ch;
+  max-width: 100ch;
   margin: 0;
   padding: 12px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .empty {
-  padding: 28px 0;
+  padding: 32px 16px;
+  text-align: center;
   color: var(--muted);
   font-size: 13px;
 }
 
-/* --- controls ---------------------------------------------------------- */
+/* --- badges & pills ---------------------------------------------------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.badge-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.badge-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge-error {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.h-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  background: var(--h-other-bg);
+  color: var(--h-other-ink);
+}
+
+.h-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.h-badge.tone-antigravity {
+  background: var(--h-antigravity-bg);
+  color: var(--h-antigravity-ink);
+}
+
+.h-badge.tone-claude {
+  background: var(--h-claude-bg);
+  color: var(--h-claude-ink);
+}
+
+.h-badge.tone-codex {
+  background: var(--h-codex-bg);
+  color: var(--h-codex-ink);
+}
+
+.h-badge.tone-opencode {
+  background: var(--h-opencode-bg);
+  color: var(--h-opencode-ink);
+}
+
+.h-badge.tone-pi {
+  background: var(--h-pi-bg);
+  color: var(--h-pi-ink);
+}
+
+.h-badge.tone-grok {
+  background: var(--h-grok-bg);
+  color: var(--h-grok-ink);
+}
+
+/* --- buttons ----------------------------------------------------------- */
 
 .btn {
   display: inline-flex;
@@ -180,53 +246,71 @@ svg.icon {
   gap: 6px;
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-2);
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .btn:hover {
-  background: var(--surface-2);
-  border-color: var(--faint);
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface);
 }
 
 .btn:active {
-  background: var(--surface-3);
+  background: var(--surface-2);
 }
 
 .btn[disabled] {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: default;
+  pointer-events: none;
+}
+
+.btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
 }
 
 .btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 86%, var(--bg));
-  border-color: color-mix(in srgb, var(--accent) 86%, var(--bg));
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
 }
 
-.btn-primary:active {
-  background: var(--accent);
+.btn-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
+.btn-active:hover {
+  background: var(--ink-2);
+  border-color: var(--ink-2);
+  color: var(--surface);
 }
 
 .btn-ghost {
   border-color: transparent;
   background: transparent;
   color: var(--muted);
+  font-weight: 500;
 }
 
 .btn-ghost:hover {
@@ -235,66 +319,68 @@ svg.icon {
   color: var(--ink);
 }
 
+.btn-hero {
+  background: var(--hero-ghost-bg);
+  border-color: var(--hero-ghost-border);
+  color: var(--hero-ink);
+}
+
+.btn-hero:hover {
+  background: var(--hero-ghost-hover);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: var(--hero-ink);
+}
+
 .btn-icon {
   width: 32px;
   padding: 0;
   color: var(--muted);
 }
 
-.btn.on {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--ink);
-}
-
-/* --- tables ------------------------------------------------------------ */
+/* --- data tables ------------------------------------------------------- */
 
 .table-wrap {
   overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
 }
 
 table.grid {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-/* Tight on purpose: a comparison table with fourteen columns either fits the
- * window or is read by dragging, and the padding is the cheapest column width
- * to give back. */
 table.grid th,
 table.grid td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
-table.grid th:first-child,
-table.grid td:first-child {
-  padding-left: 0;
+table.grid tbody tr:last-child td {
+  border-bottom: 0;
 }
 
-/* The column head reads like a statement's: small, quiet, closed by a rule in
- * the ink so the figures below hang from it. */
 table.grid thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding-top: 6px;
-  padding-bottom: 8px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--ink);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-strong);
   font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--ink-2);
   text-align: right;
   cursor: pointer;
   user-select: none;
 }
 
 table.grid thead th:hover {
-  color: var(--ink);
+  color: var(--accent);
+  background: var(--surface-3);
 }
 
 table.grid thead th.text {
@@ -302,8 +388,8 @@ table.grid thead th.text {
 }
 
 table.grid thead th.sorted {
-  color: var(--ink);
-  font-weight: 650;
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .sort-mark {
@@ -311,11 +397,11 @@ table.grid thead th.sorted {
   width: 12px;
   height: 12px;
   margin-left: 2px;
-  vertical-align: -1px;
+  vertical-align: -2px;
 }
 
 table.grid tbody tr:hover td {
-  background: var(--surface-2);
+  background: var(--surface-subtle);
 }
 
 table.grid td.num {
@@ -327,11 +413,9 @@ table.grid td.text {
   color: var(--ink);
 }
 
-/* Cost columns are estimates at published rates, never billed spend, so they
- * are set apart from the token evidence beside them by a rule, not a colour. */
 table.grid th.cost,
 table.grid td.cost {
-  color: var(--muted);
+  color: var(--ink-2);
 }
 
 table.grid th.cost:first-of-type,
@@ -349,8 +433,6 @@ table.grid td.partial::after {
   color: var(--muted);
 }
 
-/* The first dimension cell carries a share bar behind the label: the ranking
- * is readable without reading a single number. */
 td.share {
   position: relative;
 }
@@ -358,10 +440,10 @@ td.share {
 td.share .bar {
   position: absolute;
   left: 0;
-  top: 5px;
-  bottom: 5px;
+  top: 4px;
+  bottom: 4px;
   background: var(--accent-soft);
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 4px 4px 0;
   pointer-events: none;
 }
 
@@ -369,19 +451,21 @@ td.share > span.v {
   position: relative;
 }
 
-/* A fourteen-column table will still overflow on a narrow window. The label
- * column stays put while the numbers scroll under it, so a row read from the
- * right-hand edge is still attributable to something. */
 table.grid th:first-child,
 table.grid td:first-child {
   position: sticky;
   left: 0;
   z-index: 2;
-  background: var(--bg);
+  background: var(--surface);
 }
 
 table.grid thead th:first-child {
   z-index: 3;
+  background: var(--surface-2);
+}
+
+table.grid tbody tr:hover td:first-child {
+  background: var(--surface-subtle);
 }
 
 /* --- legends ----------------------------------------------------------- */
@@ -389,7 +473,7 @@ table.grid thead th:first-child {
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: 8px 18px;
   align-items: center;
 }
 
@@ -397,49 +481,48 @@ table.grid thead th:first-child {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
-  color: var(--muted);
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 .legend-key {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
   flex: none;
 }
 
 /* --- filter controls --------------------------------------------------- */
 
-/* One shape for every filter entry point, so "what is narrowing the numbers"
- * is answered by a single row of controls that all read the same way. */
 .control {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex: none;
   height: 32px;
-  max-width: 290px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--line);
+  max-width: 280px;
+  padding: 0 10px 0 11px;
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-2);
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12.5px;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    border-color 0.12s ease,
-    background-color 0.12s ease;
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .control:hover {
-  border-color: var(--faint);
+  border-color: var(--accent);
 }
 
 .control-label {
   flex: none;
-  font-size: 12.5px;
-  color: var(--faint);
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .control-value {
@@ -447,25 +530,25 @@ table.grid thead th:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 550;
+  font-weight: 600;
 }
 
-/* An active control says so on its own, so the row can be scanned without
- * reading every value. */
 .control.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .control.active .control-label {
-  color: var(--muted);
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .caret {
   flex: none;
   width: 14px;
   height: 14px;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .pop-head {
@@ -474,16 +557,16 @@ table.grid thead th:first-child {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px 10px 14px;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 700;
   color: var(--ink);
 }
 
 .pop-head .btn {
   height: 26px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .pop-body {
@@ -492,9 +575,9 @@ table.grid thead th:first-child {
 
 .pop-hint {
   margin: 0 0 8px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .option {
@@ -523,7 +606,7 @@ table.grid thead th:first-child {
   flex: none;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .option.stale .name {

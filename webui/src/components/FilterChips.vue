@@ -66,7 +66,7 @@ const chips = computed<Chip[]>(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 var(--gutter) 12px;
+  padding: 0 var(--gutter) 10px;
 }
 
 .chip {
@@ -74,18 +74,19 @@ const chips = computed<Chip[]>(() => {
   align-items: center;
   gap: 6px;
   height: 26px;
-  padding: 0 3px 0 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-1);
-  background: var(--surface-2);
-  font-size: 12.5px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 12px;
   max-width: 100%;
 }
 
 .dim {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .val {
@@ -93,6 +94,7 @@ const chips = computed<Chip[]>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
   color: var(--ink);
 }
 

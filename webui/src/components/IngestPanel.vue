@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { t, type StringKey } from '@/i18n'
 import { exact } from '@/lib/format'
+import { harnessBadgeClass } from '@/lib/harness'
 import { useRefresh } from '@/composables/useRefresh'
 
 const { status } = useRefresh()
@@ -24,11 +25,11 @@ const cols: { label: StringKey; key: keyof (typeof rows.value)[number] }[] = [
   <section class="panel">
     <div class="panel-head">
       <h2>{{ t('panel.lastScan') }}</h2>
-      <span class="muted code path">{{ status?.db ?? '' }}</span>
+      <span v-if="status?.db" class="muted code path" :title="status.db">{{ status.db }}</span>
     </div>
-    <div class="table-wrap">
-      <div v-if="!rows.length" class="empty">{{ t('ingest.none') }}</div>
-      <table v-else class="grid">
+    <div v-if="!rows.length" class="empty">{{ t('ingest.none') }}</div>
+    <div v-else class="table-wrap">
+      <table class="grid">
         <thead>
           <tr>
             <th v-for="(col, i) in cols" :key="col.key" :class="{ text: i === 0 }">{{ t(col.label) }}</th>
@@ -37,7 +38,8 @@ const cols: { label: StringKey; key: keyof (typeof rows.value)[number] }[] = [
         <tbody>
           <tr v-for="row in rows" :key="row.source">
             <td v-for="(col, i) in cols" :key="col.key" :class="i === 0 ? 'text' : 'num'">
-              {{ i === 0 ? row.source : exact(row[col.key]) }}
+              <span v-if="i === 0" :class="harnessBadgeClass(row.source)">{{ row.source }}</span>
+              <template v-else>{{ exact(row[col.key]) }}</template>
             </td>
           </tr>
         </tbody>

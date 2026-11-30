@@ -3,10 +3,16 @@ import { computed, ref } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { LogRow } from '@/api/types'
 import { t } from '@/i18n'
-import { UNKNOWN, dash, exact, fmtTime, money, ratioPct } from '@/lib/format'
+import { UNKNOWN, dash, exact, fmt, fmtTime, money, ratioPct } from '@/lib/format'
+import { harnessBadgeClass } from '@/lib/harness'
+import { SERIES } from '@/lib/palette'
+import Icon from './Icon.vue'
 
 const props = defineProps<{ row: LogRow | null }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'open-session', sessionId: string): void
+}>()
 
 const copied = ref('')
 
@@ -14,7 +20,9 @@ async function copy(value: string) {
   try {
     await navigator.clipboard.writeText(value)
     copied.value = value
-    setTimeout(() => (copied.value = ''), 1200)
+    setTimeout(() => {
+      if (copied.value === value) copied.value = ''
+    }, 1200)
   } catch {
     /* Clipboard denied: the value is on screen and selectable anyway. */
   }
@@ -28,6 +36,22 @@ interface Entry {
 
 const optional = (v: number | null | undefined) => (v === null || v === undefined ? UNKNOWN : exact(v))
 const optionalMoney = (v: number | null | undefined) => (v === null || v === undefined ? UNKNOWN : money(v))
+
+const bucketSegments = computed(() => {
+  const r = props.row
+  if (!r || !r.observed_tokens) return []
+  const total = Number(r.observed_tokens)
+  return SERIES.map((s) => {
+    const val = Number(r[s.tokens] || 0)
+    return {
+      bucket: s.bucket,
+      label: t(s.label),
+      cssVar: s.cssVar,
+      value: val,
+      width: `${((val / total) * 100).toFixed(2)}%`,
+    }
+  }).filter((seg) => seg.value > 0)
+})
 
 const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
   const row = props.row
@@ -43,7 +67,10 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
         { label: t('facet.provider'), value: dash(row.provider) },
         { label: t('logs.col.model'), value: dash(row.model) },
         { label: t('logs.col.effort'), value: dash(row.reasoning_effort) },
+        { label: t('logs.col.sessionTitle'), value: dash(row.session_title), copy: row.session_title },
         { label: t('logs.col.project'), value: dash(row.project) },
+        { label: t('logs.cwd'), value: dash(row.cwd), copy: row.cwd },
+        { label: t('logs.gitBranch'), value: dash(row.git_branch), copy: row.git_branch },
         { label: t('logs.col.event'), value: row.event_kind },
         { label: 'session_id', value: row.session_id, copy: row.session_id },
         { label: 'turn_id', value: dash(row.turn_id), copy: row.turn_id },
@@ -59,7 +86,7 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
         { label: t('logs.col.output'), value: exact(row.output_tokens) },
         { label: t('kpi.reasoning'), value: exact(row.reasoning_tokens) },
         { label: 'prompt', value: exact(row.prompt_tokens) },
-        { label: 'observed', value: exact(row.observed_tokens) },
+        { label: t('col.observed'), value: exact(row.observed_tokens) },
         {
           label: t('logs.col.speed'),
           value:
@@ -93,8 +120,6 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
       ],
     },
     {
-      // Provenance is not an appendix. Every number above is traceable to this
-      // file and line, which is the whole claim the product makes.
       title: t('logs.sec.evidence'),
       entries: [
         { label: t('logs.sourceFile'), value: row.source_file, copy: row.source_file },
@@ -106,11 +131,43 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
 </script>
 
 <template>
-  <NDrawer :show="!!row" :width="430" placement="right" @update:show="!$event && emit('close')">
+  <NDrawer :show="!!row" :width="460" placement="right" @update:show="!$event && emit('close')">
     <NDrawerContent :title="t('logs.detail')" closable>
       <div v-if="row" class="detail">
-        <section v-for="section in sections" :key="section.title">
-          <h3 class="eyebrow">{{ section.title }}</h3>
+        <header class="drawer-hero">
+          <div class="hero-badges">
+            <span :class="harnessBadgeClass(row.harness)">{{ row.harness }}</span>
+            <span v-if="row.model" class="badge">{{ row.model }}</span>
+            <span v-if="row.reasoning_effort" class="badge badge-accent">{{ row.reasoning_effort }}</span>
+          </div>
+          <div v-if="row.session_title" class="drawer-title">{{ row.session_title }}</div>
+          <div class="drawer-sub num">
+            <span>{{ fmtTime(row.timestamp) }}</span>
+            <span>·</span>
+            <span>{{ fmt(row.observed_tokens) }} tokens</span>
+            <template v-if="row.estimated_cost?.estimated_api_cost_usd != null">
+              <span>·</span>
+              <span>{{ money(row.estimated_cost.estimated_api_cost_usd) }}</span>
+            </template>
+          </div>
+          <div v-if="bucketSegments.length" class="drawer-bar" aria-hidden="true">
+            <span
+              v-for="seg in bucketSegments"
+              :key="seg.bucket"
+              :style="{ width: seg.width, background: `var(${seg.cssVar})` }"
+              :title="`${seg.label}: ${exact(seg.value)}`"
+            />
+          </div>
+          <div class="drawer-actions">
+            <button type="button" class="btn btn-sm" @click="emit('open-session', row.session_id)">
+              <Icon name="external" class="mini-ico" />
+              {{ t('logs.openSession') }}
+            </button>
+          </div>
+        </header>
+
+        <section v-for="section in sections" :key="section.title" class="sec-card">
+          <h3>{{ section.title }}</h3>
           <dl class="kv">
             <template v-for="entry in section.entries" :key="entry.label">
               <dt>{{ entry.label }}</dt>
@@ -119,7 +176,7 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
                 <button
                   v-if="entry.copy"
                   type="button"
-                  class="btn btn-ghost copy"
+                  class="btn btn-sm btn-ghost copy"
                   @click="copy(entry.copy)"
                 >
                   {{ copied === entry.copy ? t('logs.copied') : t('logs.copy') }}
@@ -137,23 +194,85 @@ const sections = computed<{ title: string; entries: Entry[] }[]>(() => {
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+}
+
+.drawer-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface-subtle);
+}
+
+.hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drawer-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.drawer-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.drawer-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.drawer-bar > span {
+  display: block;
+  height: 100%;
+}
+
+.drawer-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mini-ico {
+  width: 13px;
+  height: 13px;
+}
+
+.sec-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
 }
 
 h3 {
-  margin-bottom: 6px;
-  padding: 8px 0 6px;
-  border-top: 2px solid var(--rule);
+  margin: 0 0 10px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--ink);
 }
 
 .kv {
   display: grid;
-  grid-template-columns: 118px minmax(0, 1fr);
-  gap: 5px 12px;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 6px 12px;
   margin: 0;
   font-size: 12.5px;
 }
@@ -176,6 +295,6 @@ h3 {
   flex: none;
   height: 22px;
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 </style>

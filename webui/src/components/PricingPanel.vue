@@ -126,12 +126,15 @@ void load()
 <template>
   <section class="panel pricing-settings">
     <div class="panel-head">
-      <h2>{{ t('pricing.settings') }}</h2>
-      <button type="button" class="btn" :disabled="refreshing" @click="refreshCatalog">
+      <div class="head-title">
+        <h2>{{ t('pricing.settings') }}</h2>
+        <span v-if="unpriced.length" class="badge badge-warn num">{{ unpriced.length }}</span>
+      </div>
+      <button type="button" class="btn btn-sm" :disabled="refreshing" @click="refreshCatalog">
         {{ refreshing ? t('pricing.refreshing') : t('pricing.refresh') }}
       </button>
     </div>
-    <p class="panel-note">{{ t('pricing.settings.hint') }}</p>
+    <p class="panel-note intro">{{ t('pricing.settings.hint') }}</p>
     <p v-if="error" class="error">{{ error }}</p>
 
     <div v-if="overrides.length" class="override-list">
@@ -140,13 +143,15 @@ void load()
         <span class="code">{{ item.model }}</span>
         <span class="arrow">→</span>
         <span class="code">{{ item.upstream || t('pricing.customRates') }}</span>
-        <button type="button" class="btn btn-ghost" @click="remove(item.model)">{{ t('pricing.remove') }}</button>
+        <button type="button" class="btn btn-sm btn-ghost" @click="remove(item.model)">{{ t('pricing.remove') }}</button>
       </div>
     </div>
 
     <h3 class="unpriced-head">{{ t('pricing.unpriced.head') }}</h3>
     <div v-if="loading" class="empty">{{ t('loading') }}</div>
-    <div v-else-if="!unpriced.length" class="empty">{{ t('pricing.allPriced') }}</div>
+    <div v-else-if="!unpriced.length" class="all-priced">
+      <span class="badge badge-ok">{{ t('pricing.allPriced') }}</span>
+    </div>
     <div v-else class="table-wrap">
       <table class="grid">
         <thead>
@@ -165,7 +170,7 @@ void load()
             <td class="num">{{ exact(model.turns) }}</td>
             <td class="text reason">{{ model.reason || '—' }}</td>
             <td class="text">
-              <button type="button" class="btn" @click="openEditor(model.observed_model)">
+              <button type="button" class="btn btn-sm" @click="openEditor(model.observed_model)">
                 {{ t('pricing.choose') }}
               </button>
             </td>
@@ -214,76 +219,113 @@ void load()
 </template>
 
 <style scoped>
-.panel-note {
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.intro {
   padding-top: 0;
+  margin-bottom: 12px;
 }
+
 .error {
-  color: var(--warn);
+  color: var(--error);
   white-space: pre-wrap;
+  font-size: 12.5px;
 }
+
 h3 {
-  margin: 18px 0 8px;
+  margin: 14px 0 8px;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
 }
+
 .override-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-subtle);
+  margin-bottom: 6px;
 }
+
 .override-row .code {
   overflow-wrap: anywhere;
 }
+
 .arrow {
-  color: var(--faint);
-}
-.reason {
-  max-width: 360px;
-  white-space: normal !important;
   color: var(--muted);
 }
+
+.all-priced {
+  padding: 8px 0 4px;
+}
+
+table.grid td.reason {
+  max-width: 360px;
+  white-space: normal;
+  color: var(--muted);
+}
+
 .config-path {
-  margin: 14px 0 0;
-  color: var(--faint);
+  margin: 12px 0 0;
+  color: var(--muted);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+
 .editor {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: min(540px, 75vw);
 }
+
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+
 .model-input {
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-2);
   background: var(--surface-2);
   color: var(--ink);
 }
+
 .hint {
   margin: -6px 0 0;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 12px;
 }
+
 .rates {
-  border-top: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  overflow: hidden;
 }
+
 .rate-row {
   display: flex;
   justify-content: space-between;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
+
+.rate-row:last-child {
+  border-bottom: 0;
+}
+
 .editor-actions {
   display: flex;
   justify-content: flex-end;

@@ -1,122 +1,168 @@
 /* harness-observer — design tokens.
  *
- * The look is a metered utility statement: one brand ink carries the app bar and
- * every section rule, the workspace is a single flat sheet, and figures are
- * set like line items on a bill — tabular, right-aligned, read down a column.
- * Three rules hold:
+ * Light-first observability report aesthetic: crisp slate canvas (#f8fafc),
+ * elevated white cards (#ffffff), hairline slate borders (#e2e8f0), navy-blue
+ * hero accents, and tabular figures. Dark theme mirrors every token explicitly
+ * via html[data-theme='dark'] so nothing drifts.
  *
- *  1. Colour inside plots is a data channel. The four token buckets own every
- *     saturated hue in a chart, legend or the brand mark. Chrome is printed in
- *     the brand ink, which is kept dark and low-chroma so it can never be read
- *     as the input bucket.
- *  2. Figures use tabular numerals in the interface face, so a column of
- *     digits lines up without dressing the page in monospace. Monospace is for
- *     identifiers and paths only (.code).
- *  3. Structure is drawn with rules, not boxes. A section opens on a heavy
- *     rule; rows are separated by hairlines; totals close on a double rule.
- *
- * Theme is resolved to an explicit data-theme attribute before first paint, so
- * every token has one definition per theme instead of a media-query copy that
- * can drift.
+ * The four token-bucket hues (--c-input, --c-read, --c-write, --c-output) are
+ * mirrored in src/lib/palette.ts and asserted by a unit test.
  */
 
 :root {
   color-scheme: light;
 
-  /* The sheet. */
-  --bg: #ffffff;
+  /* Canvas & surfaces */
+  --bg: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #f5f6f8;
-  --surface-3: #e9ebf0;
-  --line: #d6d9e0;
-  --line-soft: #eaecf0;
-  --ink: #15171c;
-  --muted: #474c58;
-  --faint: #686d7a;
+  --surface-2: #f1f5f9;
+  --surface-3: #e2e8f0;
+  --surface-subtle: #fcfcfd;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --line-soft: #eef2f6;
 
-  /* The brand ink: the app bar, section rules, selection and primary actions. */
-  --brand: #1b2340;
-  --on-brand: #eef0f7;
-  --on-brand-muted: #a6acc5;
-  --brand-hover: rgba(255, 255, 255, 0.07);
-  --brand-current: rgba(255, 255, 255, 0.13);
-  --brand-line: rgba(255, 255, 255, 0.12);
-  --rule: #1b2340;
-  /* The app bar is dark in both themes, so its state colours are fixed. */
-  --brand-ok: #3cbf94;
-  --brand-error: #f0736a;
-  --brand-error-text: #f6b1ab;
+  /* Ink */
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --muted: #64748b;
+  --faint: #94a3b8;
 
-  --accent: #1b2340;
-  --accent-soft: rgba(27, 35, 64, 0.07);
+  /* Topbar (frosted light) */
+  --topbar-bg: rgba(255, 255, 255, 0.94);
+
+  /* Hero report banner */
+  --hero-bg: linear-gradient(135deg, #0f172a 0%, #1e293b 58%, #1e3a8a 100%);
+  --hero-ink: #ffffff;
+  --hero-muted: #cbd5e1;
+  --hero-ghost-bg: rgba(255, 255, 255, 0.12);
+  --hero-ghost-hover: rgba(255, 255, 255, 0.22);
+  --hero-ghost-border: rgba(255, 255, 255, 0.24);
+
+  /* Brand & interactive accent */
+  --brand: #0f172a;
+  --rule: #e2e8f0;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
   --on-accent: #ffffff;
-  --focus: #4f46e5;
+  --focus: #2563eb;
 
-  --warn: #8a5b0a;
-  --warn-soft: rgba(138, 91, 10, 0.1);
-  --error: #a8261c;
-  --error-soft: rgba(168, 38, 28, 0.08);
-  --ok: #0f7050;
+  /* Semantic states */
+  --ok: #059669;
+  --ok-soft: #ecfdf5;
+  --warn: #b45309;
+  --warn-soft: #fef3c7;
+  --error: #dc2626;
+  --error-soft: #fef2f2;
+
+  /* Harness identity badges */
+  --h-antigravity-bg: #eef2ff;
+  --h-antigravity-ink: #4338ca;
+  --h-claude-bg: #fef3c7;
+  --h-claude-ink: #b45309;
+  --h-codex-bg: #ecfdf5;
+  --h-codex-ink: #047857;
+  --h-opencode-bg: #ecfeff;
+  --h-opencode-ink: #0e7490;
+  --h-pi-bg: #f5f3ff;
+  --h-pi-ink: #6d28d9;
+  --h-grok-bg: #fff1f2;
+  --h-grok-ink: #be123c;
+  --h-other-bg: #f1f5f9;
+  --h-other-ink: #475569;
 
   /* Token buckets — mirrored in src/lib/palette.ts, asserted by a unit test. */
   --c-input: #2563c9;
   --c-read: #0f9a7a;
   --c-write: #b0499e;
   --c-output: #b4700f;
-  /* Text set inside a bucket-coloured segment. */
   --on-bucket: #ffffff;
 
-  --shadow-pop: 0 6px 24px rgba(21, 23, 28, 0.12), 0 1px 3px rgba(21, 23, 28, 0.08);
+  /* Elevation & radii */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.07);
+  --shadow-pop: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
 
-  --r-1: 3px;
-  --r-2: 4px;
+  --r-1: 6px;
+  --r-2: 8px;
+  --r-3: 12px;
+  --r-4: 16px;
 
-  --sans: system-ui, 'Segoe UI Variable Text', 'Segoe UI', -apple-system, 'Helvetica Neue', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', 'JetBrains Mono', 'DejaVu Sans Mono', Consolas,
-    monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Hiragino Sans GB', sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
-  --gutter: 32px;
+  --gutter: 24px;
+  --container-max: 1440px;
 }
 
 html[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #121418;
-  --surface: #17191e;
-  --surface-2: #1d2026;
-  --surface-3: #262a31;
-  --line: #31353e;
-  --line-soft: #23272e;
-  --ink: #e7e9ee;
-  --muted: #a9aeb9;
-  --faint: #8a909c;
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-2: #1e293b;
+  --surface-3: #334155;
+  --surface-subtle: #151e2e;
+  --line: #1f2937;
+  --line-strong: #334155;
+  --line-soft: #182234;
 
-  --brand: #1a2038;
-  --on-brand: #e8eaf4;
-  --on-brand-muted: #9298b3;
-  --brand-hover: rgba(255, 255, 255, 0.05);
-  --brand-current: rgba(255, 255, 255, 0.1);
-  --brand-line: rgba(255, 255, 255, 0.08);
-  --rule: #5a6182;
+  --ink: #f1f5f9;
+  --ink-2: #cbd5e1;
+  --muted: #94a3b8;
+  --faint: #64748b;
 
-  --accent: #c8ccef;
-  --accent-soft: rgba(200, 204, 239, 0.1);
-  --on-accent: #121418;
-  --focus: #9a9bf8;
+  --topbar-bg: rgba(17, 24, 39, 0.92);
 
-  --warn: #d9a05a;
-  --warn-soft: rgba(217, 160, 90, 0.12);
-  --error: #f0736a;
-  --error-soft: rgba(240, 115, 106, 0.11);
-  --ok: #3cbf94;
+  --hero-bg: linear-gradient(135deg, #0f172a 0%, #172554 58%, #1e40af 100%);
+  --hero-ink: #f8fafc;
+  --hero-muted: #cbd5e1;
+  --hero-ghost-bg: rgba(255, 255, 255, 0.1);
+  --hero-ghost-hover: rgba(255, 255, 255, 0.18);
+  --hero-ghost-border: rgba(255, 255, 255, 0.2);
+
+  --brand: #f1f5f9;
+  --rule: #334155;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(59, 130, 246, 0.36);
+  --on-accent: #ffffff;
+  --focus: #60a5fa;
+
+  --ok: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.16);
+  --warn: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --error: #f87171;
+  --error-soft: rgba(239, 68, 68, 0.16);
+
+  --h-antigravity-bg: rgba(99, 102, 241, 0.2);
+  --h-antigravity-ink: #a5b4fc;
+  --h-claude-bg: rgba(245, 158, 11, 0.2);
+  --h-claude-ink: #fcd34d;
+  --h-codex-bg: rgba(16, 185, 129, 0.2);
+  --h-codex-ink: #6ee7b7;
+  --h-opencode-bg: rgba(6, 182, 212, 0.2);
+  --h-opencode-ink: #67e8f9;
+  --h-pi-bg: rgba(139, 92, 246, 0.2);
+  --h-pi-ink: #c4b5fd;
+  --h-grok-bg: rgba(244, 63, 94, 0.2);
+  --h-grok-ink: #fda4af;
+  --h-other-bg: rgba(148, 163, 184, 0.16);
+  --h-other-ink: #cbd5e1;
 
   --c-input: #4b82e6;
   --c-read: #12a181;
   --c-write: #be5ca8;
   --c-output: #be7f1e;
 
-  --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.36);
+  --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
 .k-input {

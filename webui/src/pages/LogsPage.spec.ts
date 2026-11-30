@@ -18,7 +18,10 @@ const logRow = (over: Partial<LogRow> = {}): LogRow => ({
   model: 'claude-opus-5',
   reasoning_effort: 'max',
   project: 'alpha',
+  cwd: 'C:/work/alpha',
+  git_branch: 'main',
   session_id: '019a-session-id-long-enough',
+  session_title: 'Audit token accounting',
   turn_id: 'turn-1',
   record_id: 'record-1',
   event_kind: 'assistant',
@@ -178,6 +181,8 @@ describe('logs page', () => {
 
     const drawer = document.body.textContent ?? ''
     expect(drawer).toContain('record-2')
+    expect(drawer).toContain('Audit token accounting')
+    expect(drawer).toContain('C:/work/alpha')
     expect(drawer).toContain('C:/sessions/a.jsonl')
     expect(drawer).not.toContain('record-1')
     wrapper.unmount()

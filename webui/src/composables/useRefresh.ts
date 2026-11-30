@@ -7,6 +7,7 @@ import { useBanner } from './useBanner'
 import { useLogs } from './useLogs'
 import { useOverview } from './useOverview'
 import { state } from './useQueryState'
+import { useSessions } from './useSessions'
 
 const status = ref<IngestStatus | null>(null)
 const offline = ref(false)
@@ -20,7 +21,9 @@ let clockTimer: ReturnType<typeof setInterval> | null = null
 
 /** A refresh replaces data. Filters, range and open popovers are user state. */
 function reloadActiveView() {
-  return state.view === 'logs' ? useLogs().load() : useOverview().load()
+  if (state.view === 'logs') return useLogs().load()
+  if (state.view === 'sessions') return useSessions().load()
+  return useOverview().load()
 }
 
 async function pollStatus(): Promise<IngestStatus | null> {

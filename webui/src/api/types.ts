@@ -118,7 +118,10 @@ export interface LogRow {
   model: string | null
   reasoning_effort: string | null
   project: string | null
+  cwd: string | null
+  git_branch: string | null
   session_id: string
+  session_title: string | null
   turn_id: string | null
   record_id: string
   event_kind: string
@@ -163,6 +166,92 @@ export interface LogPage {
   order: string
   pricing_available?: boolean
   empty_state?: LogEmptyState | null
+}
+
+export type SessionSort = 'recent' | 'tokens' | 'turns' | 'title'
+
+export interface SessionRow {
+  harness: string
+  session_id: string
+  session_title: string | null
+  client: string | null
+  provider: string | null
+  model: string | null
+  reasoning_effort: string | null
+  project: string | null
+  cwd: string | null
+  git_branch: string | null
+  source_file: string
+  first_seen: string
+  last_seen: string
+  turns: number
+  input_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  prompt_tokens: number
+  output_tokens: number
+  reasoning_tokens: number
+  observed_tokens: number
+  tool_calls: number
+  tool_errors: number | null
+  tool_error_evidence: string
+  reported_cost_usd: number | null
+  estimated_api_cost_usd?: number | null
+  pricing_coverage_ratio?: number | null
+}
+
+export interface SessionPage {
+  rows: SessionRow[]
+  page: number
+  page_size: number
+  total: number
+  pages: number
+  has_more: boolean
+  sort: string
+  order: string
+  pricing_available?: boolean
+  empty_state?: LogEmptyState | null
+}
+
+export interface TranscriptUsage {
+  input_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  output_tokens: number
+  reasoning_tokens: number
+}
+
+export interface TranscriptBlock {
+  type: 'text' | 'thinking' | 'tool_call'
+  text?: string
+  tool_call_id?: string
+  tool_name?: string
+  tool_input?: string
+  tool_output?: string
+  is_error?: boolean
+  output_truncated?: boolean
+}
+
+export interface TranscriptMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  timestamp?: string
+  model?: string
+  usage?: TranscriptUsage
+  blocks: TranscriptBlock[]
+}
+
+export interface SessionTranscript {
+  harness: string
+  session_id: string
+  session_title?: string
+  source_file: string
+  format: string
+  available: boolean
+  notice?: string
+  total_messages: number
+  truncated?: boolean
+  messages: TranscriptMessage[]
 }
 
 export interface PricingStatus {

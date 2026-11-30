@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { NConfigProvider } from 'naive-ui'
 import { RouterView } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
@@ -15,9 +15,17 @@ const { overrides, theme, locale, dateLocale } = useNaiveTheme()
 const { message } = useBanner()
 const { start, stop } = useRefresh()
 
+const isSessionsView = computed(() => state.view === 'sessions')
+
 watch(
   () => state.view,
-  (view) => (document.title = view === 'logs' ? 'harness-observer · Logs' : 'harness-observer'),
+  (view) =>
+    (document.title =
+      view === 'logs'
+        ? 'harness-observer · Logs'
+        : view === 'sessions'
+          ? 'harness-observer · Sessions'
+          : 'harness-observer'),
   { immediate: true },
 )
 
@@ -26,9 +34,6 @@ onBeforeUnmount(() => stop())
 </script>
 
 <template>
-  <!-- abstract: the provider contributes theme, not a wrapper div. A div
-       here would break the height chain between #app and the shell, and the
-       whole page would scroll instead of the content area. -->
   <NConfigProvider
     abstract
     :theme="theme"
@@ -40,12 +45,14 @@ onBeforeUnmount(() => stop())
       <AppHeader />
       <div class="workspace">
         <div class="masthead">
-          <ControlBar />
-          <FilterBar />
-          <FilterChips />
+          <div class="masthead-inner" :class="{ wide: isSessionsView }">
+            <ControlBar />
+            <FilterBar />
+            <FilterChips />
+          </div>
         </div>
         <div v-if="message" class="banner" role="alert">{{ message }}</div>
-        <main class="page">
+        <main class="page" :class="{ 'page-fixed': isSessionsView }">
           <RouterView />
         </main>
       </div>
@@ -59,6 +66,7 @@ onBeforeUnmount(() => stop())
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  background: var(--bg);
 }
 
 .workspace {
@@ -70,11 +78,19 @@ onBeforeUnmount(() => stop())
   overflow: hidden;
 }
 
-/* The controls stay put while the statement scrolls under them; one hairline
- * says where the chrome ends and the evidence begins. */
 .masthead {
   flex: none;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+
+.masthead-inner {
+  max-width: var(--container-max);
+  margin: 0 auto;
+}
+
+.masthead-inner.wide {
+  max-width: none;
 }
 
 .page {
@@ -83,13 +99,27 @@ onBeforeUnmount(() => stop())
   overflow: auto;
 }
 
+.page-fixed {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .banner {
-  margin: 12px var(--gutter) 0;
+  max-width: var(--container-max);
+  width: calc(100% - var(--gutter) * 2);
+  margin: 12px auto 0;
   padding: 10px 14px;
-  border: 1px solid var(--error-soft);
+  border: 1px solid var(--error);
   border-radius: var(--r-2);
   background: var(--error-soft);
   color: var(--error);
   font-size: 13px;
+}
+
+@media (max-width: 960px) {
+  .page-fixed {
+    overflow: auto;
+  }
 }
 </style>
