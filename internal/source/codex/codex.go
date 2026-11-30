@@ -1,20 +1,31 @@
 package codex
 
 import (
+	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/billyham07/harness-observer/internal/model"
 	"github.com/billyham07/harness-observer/internal/source"
+	_ "modernc.org/sqlite"
 )
 
-type Source struct{ Root string }
+type Source struct {
+	Root string
+
+	mu       sync.Mutex
+	titles   map[string]string
+	branches map[string]string
+}
 
 func New(root string) *Source {
 	if root == "" {
@@ -30,7 +41,20 @@ func (s *Source) Roots() []string {
 	return []string{filepath.Join(s.Root, "sessions"), filepath.Join(s.Root, "archived_sessions")}
 }
 
-func (s *Source) Prepare(context.Context) error { return nil }
+func (s *Source) Prepare(ctx context.Context) error {
+	titles := make(map[string]string)
+	branches := make(map[string]string)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	loadStateSQLiteMeta(s.Root, titles, branches)
+	loadSessionIndexTitles(filepath.Join(s.Root, "session_index.jsonl"), titles)
+	s.mu.Lock()
+	s.titles = titles
+	s.branches = branches
+	s.mu.Unlock()
+	return nil
+}
 
 // Files lists rollout transcripts. Archiving a session moves the same rollout
 // file under archived_sessions, so the basename is the identity that must not
@@ -88,6 +112,9 @@ type entry struct {
 		Model         string `json:"model"`
 		ModelProvider string `json:"model_provider"`
 		Originator    string `json:"originator"`
+		Git           *struct {
+			Branch string `json:"branch"`
+		} `json:"git"`
 		// Effort is the reasoning effort Codex persists per turn_context.
 		// collaboration_mode.settings.reasoning_effort carries the same value
 		// and is only used when the flat field is absent.
@@ -115,6 +142,7 @@ type entry struct {
 type parseState struct {
 	SessionID      string      `json:"session_id,omitempty"`
 	CWD            string      `json:"cwd,omitempty"`
+	GitBranch      string      `json:"git_branch,omitempty"`
 	Model          string      `json:"model,omitempty"`
 	Provider       string      `json:"provider,omitempty"`
 	Originator     string      `json:"originator,omitempty"`
@@ -151,7 +179,10 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 				ps.SessionID = row.Payload.SessionID
 			}
 			if row.Payload.CWD != "" {
-				ps.CWD = row.Payload.CWD
+				ps.CWD = cleanCWD(row.Payload.CWD)
+			}
+			if row.Payload.Git != nil && strings.TrimSpace(row.Payload.Git.Branch) != "" {
+				ps.GitBranch = strings.TrimSpace(row.Payload.Git.Branch)
 			}
 			if row.Payload.ModelProvider != "" {
 				ps.Provider = row.Payload.ModelProvider
@@ -235,6 +266,11 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 		}
 		ps.TokenEvents++
 		u := model.NewInputIncludesCacheReadUsage(native.Input, native.Output, native.Cached, native.CacheWrite, native.Reasoning, nativeTotal, basis)
+		title, fallbackBranch := s.sessionMeta(ps.SessionID)
+		branch := ps.GitBranch
+		if branch == "" {
+			branch = fallbackBranch
+		}
 		out = append(out, model.Turn{
 			Timestamp:       ts,
 			Harness:         classifyHarness(ps.Originator),
@@ -244,7 +280,9 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 			ReasoningEffort: ps.Effort,
 			Project:         projectName(ps.CWD),
 			CWD:             ps.CWD,
+			GitBranch:       branch,
 			SessionID:       ps.SessionID,
+			SessionTitle:    title,
 			RecordID:        recordID(ps.SessionID, ps.TokenEvents, native),
 			TurnID:          row.Payload.TurnID,
 			EventKind:       "assistant",
@@ -358,4 +396,105 @@ func projectName(cwd string) string {
 func parseTime(v string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, v)
 	return t
+}
+
+func (s *Source) sessionMeta(sessionID string) (title, branch string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.titles != nil {
+		title = s.titles[sessionID]
+	}
+	if s.branches != nil {
+		branch = s.branches[sessionID]
+	}
+	return title, branch
+}
+
+func loadSessionIndexTitles(path string, into map[string]string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		var row struct {
+			ID         string `json:"id"`
+			ThreadName string `json:"thread_name"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) != nil {
+			continue
+		}
+		id := strings.TrimSpace(row.ID)
+		name := sanitizeTitle(row.ThreadName)
+		if id != "" && name != "" {
+			into[id] = name
+		}
+	}
+}
+
+// loadStateSQLiteMeta reads explicit thread names (`threads.name`, never the
+// raw first-prompt `threads.title` column) and `git_branch` from Codex's local
+// state_*.sqlite databases in read-only mode.
+func loadStateSQLiteMeta(root string, titles, branches map[string]string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	var dbs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		if strings.HasPrefix(lower, "state_") && strings.HasSuffix(lower, ".sqlite") {
+			dbs = append(dbs, filepath.Join(root, e.Name()))
+		}
+	}
+	sort.Strings(dbs)
+	for _, dbPath := range dbs {
+		abs, err := filepath.Abs(dbPath)
+		if err != nil {
+			abs = dbPath
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(abs)+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)")
+		if err != nil {
+			continue
+		}
+		rows, qErr := db.Query(`SELECT id, COALESCE(name, ''), COALESCE(git_branch, '') FROM threads`)
+		if qErr == nil {
+			for rows.Next() {
+				var id, name, branch string
+				if rows.Scan(&id, &name, &branch) != nil {
+					continue
+				}
+				id = strings.TrimSpace(id)
+				if id == "" {
+					continue
+				}
+				if t := sanitizeTitle(name); t != "" {
+					titles[id] = t
+				}
+				if b := strings.TrimSpace(branch); b != "" {
+					branches[id] = b
+				}
+			}
+			rows.Close()
+		}
+		db.Close()
+	}
+}
+
+func cleanCWD(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(v, `\\?\`)
+	return v
+}
+
+func sanitizeTitle(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r\n", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
 }

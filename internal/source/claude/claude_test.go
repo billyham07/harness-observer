@@ -87,3 +87,31 @@ func TestDesktopExcludesAuditJSONL(t *testing.T) {
 		t.Fatalf("got %d rows, want 1", len(rows))
 	}
 }
+
+func TestCollectSessionTitleAndGitBranchBackfill(t *testing.T) {
+	dir := t.TempDir()
+	projDir := filepath.Join(dir, "projects", "demo")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"assistant","timestamp":"2026-11-30T10:00:00Z","uuid":"u1","sessionId":"s-title","cwd":"/work/app","gitBranch":"feat/titles","entrypoint":"cli","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":50,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"custom-title","customTitle":"重构标题提取逻辑","sessionId":"s-title"}
+`
+	if err := os.WriteFile(filepath.Join(projDir, "s-title.jsonl"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{ProjectsOverride: filepath.Join(dir, "projects")}
+	rows, err := src.Collect(context.Background(), source.Window{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	if rows[0].SessionTitle != "重构标题提取逻辑" {
+		t.Fatalf("session_title = %q, want 重构标题提取逻辑", rows[0].SessionTitle)
+	}
+	if rows[0].GitBranch != "feat/titles" {
+		t.Fatalf("git_branch = %q, want feat/titles", rows[0].GitBranch)
+	}
+}

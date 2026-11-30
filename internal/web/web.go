@@ -103,7 +103,11 @@ func dashboard() http.Handler {
 
 // isAppRoute reports whether a path belongs to the client-side router.
 func isAppRoute(path string) bool {
-	return path == "/logs" || path == "/logs/"
+	switch path {
+	case "/logs", "/logs/", "/sessions", "/sessions/":
+		return true
+	}
+	return false
 }
 
 func notBuilt() http.Handler {

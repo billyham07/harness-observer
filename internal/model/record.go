@@ -133,7 +133,9 @@ type Turn struct {
 	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
 	Project         string   `json:"project,omitempty"`
 	CWD             string   `json:"cwd,omitempty"`
+	GitBranch       string   `json:"git_branch,omitempty"`
 	SessionID       string   `json:"session_id"`
+	SessionTitle    string   `json:"session_title,omitempty"`
 	RecordID        string   `json:"record_id"`
 	TurnID          string   `json:"turn_id,omitempty"`
 	EventKind       string   `json:"event_kind,omitempty"`

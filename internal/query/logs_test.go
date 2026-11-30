@@ -488,7 +488,8 @@ func TestQueryLogsDTOCarriesNoContentFields(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"timestamp": true, "harness": true, "client": true, "provider": true, "model": true,
-		"reasoning_effort": true, "project": true, "session_id": true, "turn_id": true,
+		"reasoning_effort": true, "project": true, "cwd": true, "git_branch": true,
+		"session_id": true, "session_title": true, "turn_id": true,
 		"record_id": true, "event_kind": true, "usage_basis": true, "usage_semantics": true,
 		"input_tokens": true, "cache_read_tokens": true, "cache_write_tokens": true,
 		"prompt_tokens": true, "output_tokens": true, "reasoning_tokens": true,
@@ -629,5 +630,60 @@ func TestQueryLogsEstimatesThroughputFromPreviousTurnInSession(t *testing.T) {
 	only := mustLogs(t, db.SQL(), LogQuery{Filter: Filter{Record: []string{"s1:2"}}}).Rows
 	if len(only) != 1 || only[0].IntervalMS == nil || *only[0].IntervalMS != 500 {
 		t.Fatalf("filtering changed the interval: %+v", only)
+	}
+}
+
+func TestQueryLogsSessionTitleCWDGitBranchAndSearch(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	base := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	// First turn arrives before the session gets a title.
+	if _, err := db.InsertTurns(context.Background(), []model.Turn{{
+		Timestamp: base, Harness: "antigravity", Model: "gemini-4-neon",
+		Project: "harness-observer", CWD: `C:\Users\root\Documents\harness-observer`,
+		GitBranch: "main", SessionID: "s-ag", RecordID: "ag:1",
+		EventKind: "assistant", SourceFile: "a.db", SourceLine: 1,
+		Usage: model.NewSplitUsage(100, 20, 0, 0, 0, nil, model.UsageObserved),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Second turn arrives with the generated title; CommitFile syncs it back to turn 1.
+	if _, err := db.InsertTurns(context.Background(), []model.Turn{{
+		Timestamp: base.Add(time.Minute), Harness: "antigravity", Model: "gemini-4-neon",
+		Project: "harness-observer", CWD: `C:\Users\root\Documents\harness-observer`,
+		GitBranch: "main", SessionID: "s-ag", SessionTitle: "支持 Antigravity 适配器", RecordID: "ag:2",
+		EventKind: "assistant", SourceFile: "a.db", SourceLine: 2,
+		Usage: model.NewSplitUsage(50, 10, 100, 0, 0, nil, model.UsageObserved),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	page := mustLogs(t, db.SQL(), LogQuery{Filter: Filter{Search: "Antigravity 适配器"}})
+	if page.Total != 2 {
+		t.Fatalf("search by session_title = %d rows, want 2 (title should backfill earlier turns)", page.Total)
+	}
+	for _, r := range page.Rows {
+		if r.SessionTitle == nil || *r.SessionTitle != "支持 Antigravity 适配器" {
+			t.Fatalf("row %s missing backfilled session_title: %+v", r.RecordID, r.SessionTitle)
+		}
+		if r.CWD == nil || *r.CWD != `C:\Users\root\Documents\harness-observer` {
+			t.Fatalf("row %s cwd = %+v", r.RecordID, r.CWD)
+		}
+		if r.GitBranch == nil || *r.GitBranch != "main" {
+			t.Fatalf("row %s git_branch = %+v", r.RecordID, r.GitBranch)
+		}
+		// Antigravity observes tool_errors natively so 0 is an observed zero, not null.
+		if r.ToolErrors == nil || *r.ToolErrors != 0 || r.ToolErrorEvidence != ToolErrorsObserved {
+			t.Fatalf("row %s tool_errors = %+v (%s)", r.RecordID, r.ToolErrors, r.ToolErrorEvidence)
+		}
+	}
+
+	cwdMatch := mustLogs(t, db.SQL(), LogQuery{Filter: Filter{Search: `Documents\harness-observer`}})
+	if cwdMatch.Total != 2 {
+		t.Fatalf("search by cwd = %d rows, want 2", cwdMatch.Total)
 	}
 }

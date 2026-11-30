@@ -135,6 +135,11 @@ type entry struct {
 	UUID      string `json:"uuid"`
 	SessionID string `json:"sessionId"`
 	CWD       string `json:"cwd"`
+	GitBranch string `json:"gitBranch"`
+	// Explicit session title records emitted by Claude Code transcripts.
+	CustomTitle string `json:"customTitle"`
+	AgentName   string `json:"agentName"`
+	Summary     string `json:"summary"`
 	// Effort is persisted per assistant entry by Claude Code / Claude Desktop
 	// transcripts. It is read per row rather than carried forward: a row that
 	// does not declare one stays unknown instead of inheriting a neighbour's.
@@ -253,9 +258,11 @@ func (s *Source) Collect(ctx context.Context, w source.Window) ([]model.Turn, er
 }
 
 type parseState struct {
-	SessionID string `json:"session_id,omitempty"`
-	CWD       string `json:"cwd,omitempty"`
-	Model     string `json:"model,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	SessionTitle string `json:"session_title,omitempty"`
+	CWD          string `json:"cwd,omitempty"`
+	GitBranch    string `json:"git_branch,omitempty"`
+	Model        string `json:"model,omitempty"`
 	// Entrypoint is carried forward because assistant rows are not the only
 	// rows that declare it; a resumed scan must not lose the attribution that
 	// an earlier chunk of the same file established.
@@ -281,6 +288,9 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 	if ps.CWD == "" && hasMeta {
 		ps.CWD = firstNonEmpty(meta.OriginCWD, firstFolder(meta.UserSelectedFolders), meta.CWD)
 	}
+	if ps.SessionTitle == "" && hasMeta {
+		ps.SessionTitle = sanitizeTitle(meta.Title)
+	}
 	if ps.Model == "" && hasMeta {
 		ps.Model = meta.Model
 	}
@@ -296,6 +306,28 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 		}
 		if row.CWD != "" {
 			ps.CWD = row.CWD
+		}
+		if b := strings.TrimSpace(row.GitBranch); b != "" && b != "HEAD" {
+			ps.GitBranch = b
+		}
+		switch row.Type {
+		case "custom-title":
+			if t := sanitizeTitle(row.CustomTitle); t != "" {
+				ps.SessionTitle = t
+			}
+			return nil
+		case "agent-name":
+			if t := sanitizeTitle(row.AgentName); t != "" {
+				ps.SessionTitle = t
+			}
+			return nil
+		case "summary":
+			if ps.SessionTitle == "" {
+				if t := sanitizeTitle(row.Summary); t != "" {
+					ps.SessionTitle = t
+				}
+			}
+			return nil
 		}
 		if row.Entrypoint != "" {
 			ps.Entrypoint = row.Entrypoint
@@ -340,7 +372,9 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 			ReasoningEffort: strings.TrimSpace(row.Effort),
 			Project:         projectName(ps.CWD),
 			CWD:             ps.CWD,
+			GitBranch:       ps.GitBranch,
 			SessionID:       ps.SessionID,
+			SessionTitle:    ps.SessionTitle,
 			RecordID:        "claude:" + id,
 			EventKind:       "assistant",
 			ToolCalls:       countTools(row.Message.Content),
@@ -352,6 +386,11 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 	})
 	if err != nil {
 		return out, next, err
+	}
+	if ps.SessionTitle != "" {
+		for i := range out {
+			out[i].SessionTitle = ps.SessionTitle
+		}
 	}
 	if metaJSON, marshalErr := json.Marshal(ps); marshalErr == nil {
 		next.Meta = metaJSON
@@ -491,4 +530,11 @@ func projectName(cwd string) string {
 func parseTime(v string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, v)
 	return t
+}
+
+func sanitizeTitle(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r\n", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
 }

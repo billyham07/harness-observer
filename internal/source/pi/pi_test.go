@@ -138,3 +138,39 @@ func TestPiDeduplicatesAcrossForkedSessions(t *testing.T) {
 		t.Fatalf("missing record id %q in %+v", wantM3, byRecordID)
 	}
 }
+
+func TestCollectSessionTitlePiAndOMP(t *testing.T) {
+	root := t.TempDir()
+	piPath := filepath.Join(root, "pi-session.jsonl")
+	piBody := `{"type":"session","id":"s-pi","timestamp":"2026-11-30T09:00:00Z","cwd":"C:\\work\\demo"}
+{"type":"message","id":"m1","parentId":"u1","timestamp":"2026-11-30T09:00:10Z","message":{"role":"assistant","model":"gpt-5","provider":"openai","responseId":"pi-r1","usage":{"input":100,"output":20,"cacheRead":0,"totalTokens":120}}}
+{"type":"session_info","id":"si1","parentId":"m1","timestamp":"2026-11-30T09:01:00Z","name":"盘点 Pi 扩展来源"}
+`
+	if err := os.WriteFile(piPath, []byte(piBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := New("pi", root).Collect(context.Background(), source.Window{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].SessionTitle != "盘点 Pi 扩展来源" {
+		t.Fatalf("pi title backfill failed: %+v", rows)
+	}
+
+	ompRoot := t.TempDir()
+	ompPath := filepath.Join(ompRoot, "omp-session.jsonl")
+	ompBody := `{"type":"session","id":"s-omp","timestamp":"2026-11-30T09:00:00Z","cwd":"/work/omp","title":"Initial Title"}
+{"type":"message","id":"m1","parentId":"u1","timestamp":"2026-11-30T09:00:10Z","message":{"role":"assistant","model":"gpt-5","provider":"openai","responseId":"omp-r1","usage":{"input":50,"output":10,"cacheRead":0,"totalTokens":60}}}
+{"type":"title_change","id":"tc1","parentId":"m1","timestamp":"2026-11-30T09:02:00Z","title":"Final Replanned Title"}
+`
+	if err := os.WriteFile(ompPath, []byte(ompBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ompRows, err := New("omp", ompRoot).Collect(context.Background(), source.Window{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ompRows) != 1 || ompRows[0].SessionTitle != "Final Replanned Title" {
+		t.Fatalf("omp title_change failed: %+v", ompRows)
+	}
+}

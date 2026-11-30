@@ -10,19 +10,21 @@ Legend:
 
 ## Common fields
 
-| Field | Codex | Claude Code/Desktop | Pi / OMP | OpenCode | Grok Build (new `turn_completed`) | Grok legacy |
+| Field | Codex | Claude Code/Desktop | Pi / OMP | OpenCode | Grok Build (new `turn_completed`) | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- |
-| timestamp | YES | YES | YES | YES | YES | PARTIAL (session/stream timestamps) |
-| harness | YES | YES | YES | YES | YES | YES |
-| client/frontend | YES (`originator`) | YES (`entrypoint`) | PARTIAL (source identity only) | PARTIAL | PARTIAL | PARTIAL |
-| provider | YES (`model_provider`) | PARTIAL (current adapter assumes Anthropic) | YES | YES (`providerID`) | YES/derivable as xAI/model evidence | YES/derivable |
-| model | YES | YES | YES | YES (`modelID`) | YES (`modelUsage`/summary) | YES (summary/signals) |
-| reasoning effort | YES | YES | YES | NO until a persisted OpenCode field with equivalent semantics is verified | NO verified equivalent | NO |
-| project / cwd | YES | YES | YES | YES (`path`/session directory) | YES (summary cwd) | YES |
-| session id | YES | YES | YES | YES | YES | YES |
-| turn/message id | YES/PARTIAL (`turn_id`, record identity) | YES via assistant message id/record id | YES/PARTIAL via parent/record ids | YES via message id | YES via `prompt_id` | NO reliable per-turn authoritative id |
-| event kind | YES | YES | YES (`assistant`, `tool-llm`, compaction, branch summary) | YES/PARTIAL | YES (`turn_completed`; structured tool events separately) | only a clearly labeled estimated/session aggregate if emitted |
-| source evidence location | YES | YES | YES | YES (file path or DB/message identity) | YES | YES |
+| timestamp | YES | YES | YES | YES | YES | YES (`steps.metadata` completed/created) |
+| harness | YES | YES | YES | YES | YES | YES (`antigravity`, `antigravity-cli`, `antigravity-ide`) |
+| client/frontend | YES (`originator`) | YES (`entrypoint`) | PARTIAL (source identity only) | PARTIAL | PARTIAL | YES (`trajectory_meta.source` / root) |
+| provider | YES (`model_provider`) | PARTIAL (current adapter assumes Anthropic) | YES | YES (`providerID`) | YES/derivable as xAI/model evidence | YES (`api_provider` / model flags) |
+| model | YES | YES | YES | YES (`modelID`) | YES (`modelUsage`/summary) | YES (`gen_metadata` model id) |
+| reasoning effort | YES | YES | YES | NO until a persisted OpenCode field with equivalent semantics is verified | NO verified equivalent | YES (`gen_metadata` persisted model display label suffix) |
+| project / cwd | YES | YES | YES | YES (`path`/session directory) | YES (summary cwd) | YES (`trajectory_metadata_blob` / `conversation_summaries.db` workspace URI) |
+| session title | YES (`session_index.jsonl` / `state_*.sqlite` `threads.name`) | YES (`custom-title` / `agent-name` / `summary` / Desktop `title`) | YES (`session_info.name` / OMP `session.title`, `title`, `title_change`) | YES (`session.title`) | PARTIAL (`summary.json` `title` when present) | YES (`conversation_summaries.db` explicit `title`, legacy desktop `preview`) |
+| git branch | YES (`session_meta.git.branch` / `threads.git_branch`) | YES (`gitBranch`) | NO | NO | NO | NO |
+| session id | YES | YES | YES | YES | YES | YES (`cascade_id` / root conversation id) |
+| turn/message id | YES/PARTIAL (`turn_id`, record identity) | YES via assistant message id/record id | YES/PARTIAL via parent/record ids | YES via message id | YES via `prompt_id` | YES (`response_id` / `step-<idx>`) |
+| event kind | YES | YES | YES (`assistant`, `tool-llm`, compaction, branch summary) | YES/PARTIAL | YES (`turn_completed`; structured tool events separately) | YES (`assistant`, `checkpoint`) |
+| source evidence location | YES | YES | YES | YES (file path or DB/message identity) | YES | YES (`conversations/<id>.db` + 1-based step index) |
 
 ## Usage/accounting fields
 

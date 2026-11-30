@@ -103,3 +103,39 @@ func TestCodexDoesNotDoubleCountArchivedCopy(t *testing.T) {
 		t.Fatalf("got %d rows from active+archive copy, want 1", len(rows))
 	}
 }
+
+func TestCollectSessionTitleGitBranchAndCleanCWD(t *testing.T) {
+	root := t.TempDir()
+	sessionDir := filepath.Join(root, "sessions", "2026", "11", "30")
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	indexContent := `{"id":"sess-meta","thread_name":"修复 WAL 增量同步","updated_at":"2026-11-30T10:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, "session_index.jsonl"), []byte(indexContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rollout := `{"timestamp":"2026-11-30T10:00:00Z","type":"session_meta","payload":{"id":"sess-meta","cwd":"\\\\?\\C:\\Users\\root\\Documents\\repo","originator":"codex_cli_rs","model_provider":"openai","git":{"branch":"feat/wal-sync"}}}
+{"timestamp":"2026-11-30T10:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"model":"gpt-5","last_token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":30,"total_tokens":130}}}}
+`
+	if err := os.WriteFile(filepath.Join(sessionDir, "rollout-meta.jsonl"), []byte(rollout), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := New(root).Collect(context.Background(), source.Window{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	r := rows[0]
+	if r.SessionTitle != "修复 WAL 增量同步" {
+		t.Fatalf("session_title = %q, want 修复 WAL 增量同步", r.SessionTitle)
+	}
+	if r.GitBranch != "feat/wal-sync" {
+		t.Fatalf("git_branch = %q, want feat/wal-sync", r.GitBranch)
+	}
+	if r.CWD != `C:\Users\root\Documents\repo` || r.Project != "repo" {
+		t.Fatalf("cwd=%q project=%q", r.CWD, r.Project)
+	}
+}

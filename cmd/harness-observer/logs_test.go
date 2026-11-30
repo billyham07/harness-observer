@@ -44,8 +44,8 @@ func TestLogTableRendersUnknownAsDashNotZero(t *testing.T) {
 			dashes++
 		}
 	}
-	if dashes != 5 {
-		t.Fatalf("want 5 unknown cells (effort, project, tool_err, est_usd, coverage), got %d in %q", dashes, fields)
+	if dashes != 6 {
+		t.Fatalf("want 6 unknown cells (effort, project, tool_err, title, est_usd, coverage), got %d in %q", dashes, fields)
 	}
 	if strings.Contains(out, "0.000000") {
 		t.Fatalf("an unpriced row must not render a zero cost:\n%s", out)
@@ -64,7 +64,7 @@ func TestLogTableRendersObservedZeroAsZero(t *testing.T) {
 		Rows: []query.LogRow{{
 			Timestamp: time.Date(2026, 8, 20, 11, 0, 0, 0, time.UTC),
 			Harness:   "omp", Model: str("grok-4.6"), ReasoningEffort: str("high"), Project: str("demo"),
-			SessionID: "o1", RecordID: "o1:1", EventKind: "assistant",
+			SessionID: "o1", SessionTitle: str("Observed-zero-session"), RecordID: "o1:1", EventKind: "assistant",
 			ToolCalls: 1, ToolErrors: i64(0), ToolErrorEvidence: query.ToolErrorsObserved,
 			EstimatedCost: &query.LogCost{EstimatedCostUSD: f64(0.0125), PricingCoverage: 1},
 		}},

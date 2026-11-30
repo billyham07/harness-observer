@@ -27,7 +27,7 @@ import (
 
 // SchemaVersion is the current migration level. Bump it and append to
 // migrations when the persisted shape changes.
-const SchemaVersion = 4
+const SchemaVersion = 6
 
 // maxConns bounds the shared instance's connection pool. Reads are concurrent;
 // writes come from one ingestion goroutine, so there is no writer contention to
@@ -219,6 +219,28 @@ CREATE TABLE IF NOT EXISTS ingest_checkpoints (
 		`DELETE FROM agent_turns WHERE harness IN ('pi', 'omp')`,
 		`DELETE FROM ingest_checkpoints WHERE source IN ('pi', 'omp')`,
 	},
+	// v5: session-level title and repository branch metadata. Both stay NULL
+	// when the source did not persist explicit evidence for them.
+	{
+		`ALTER TABLE agent_turns ADD COLUMN session_title TEXT`,
+		`ALTER TABLE agent_turns ADD COLUMN git_branch TEXT`,
+	},
+	// v6: lightweight session metadata table for O(1) title/path propagation
+	// without rewriting agent_turns via full-table UPDATE on every file commit.
+	{
+		`
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  harness TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  session_title TEXT,
+  cwd TEXT,
+  project TEXT,
+  git_branch TEXT,
+  source_file TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (harness, session_id)
+)`,
+	},
 }
 
 func (d *DB) migrate() error {
@@ -265,8 +287,8 @@ func (d *DB) SchemaVersion() (int, error) {
 // content: no prompts, responses, tool arguments, tool output or raw session
 // JSON ever reaches the store.
 var insertColumns = []string{
-	"ts", "ts_unix", "harness", "client", "provider", "model", "reasoning_effort", "project", "cwd",
-	"session_id", "record_id", "turn_id", "event_kind",
+	"ts", "ts_unix", "harness", "client", "provider", "model", "reasoning_effort", "project", "cwd", "git_branch",
+	"session_id", "session_title", "record_id", "turn_id", "event_kind",
 	"input_tokens", "cache_read_tokens", "cache_write_tokens", "prompt_tokens",
 	"output_tokens", "reasoning_tokens", "native_input_tokens", "native_total_tokens",
 	"usage_semantics", "usage_basis", "tool_calls", "tool_errors", "cost_usd",
@@ -308,6 +330,8 @@ ON CONFLICT (harness, record_id) DO UPDATE SET
   reasoning_effort = excluded.reasoning_effort,
   project = excluded.project,
   cwd = excluded.cwd,
+  git_branch = excluded.git_branch,
+  session_title = excluded.session_title,
   event_kind = excluded.event_kind,
   tool_calls = excluded.tool_calls,
   tool_errors = excluded.tool_errors,
@@ -315,26 +339,30 @@ ON CONFLICT (harness, record_id) DO UPDATE SET
   source_line = excluded.source_line
 WHERE excluded.ts_unix <= agent_turns.ts_unix`
 
-func insertStatement(rows int) string {
-	placeholders := "(" + strings.TrimSuffix(strings.Repeat("?,", len(insertColumns)), ",") + ")"
-	values := make([]string, rows)
-	for i := range values {
-		values[i] = placeholders
+func turnDriverValues(t model.Turn) []driver.Value {
+	return []driver.Value{
+		t.Timestamp.UTC().Format(time.RFC3339Nano), t.Timestamp.UTC().Unix(),
+		t.Harness, nullable(t.Client), nullable(t.Provider), nullable(t.Model), nullable(t.ReasoningEffort), nullable(t.Project), nullable(t.CWD), nullable(t.GitBranch),
+		t.SessionID, nullable(t.SessionTitle), t.RecordID, nullable(t.TurnID), t.EventKind,
+		t.Usage.InputTokens, t.Usage.CacheReadTokens, t.Usage.CacheWriteTokens, t.Usage.PromptTokens,
+		t.Usage.OutputTokens, t.Usage.ReasoningTokens, nullableInt64(t.Usage.NativeInputTokens), nullableInt64(t.Usage.NativeTotalTokens),
+		string(t.Usage.Semantics), string(t.Usage.Basis), int64(t.ToolCalls), int64(t.ToolErrors), nullableFloat64(t.CostUSD),
+		t.SourceFile, int64(t.SourceLine),
 	}
-	return "INSERT INTO agent_turns (" + strings.Join(insertColumns, ", ") + ") VALUES " +
-		strings.Join(values, ",") + insertConflictClause
 }
 
-func turnArgs(t model.Turn) []any {
-	return []any{
-		t.Timestamp.UTC().Format(time.RFC3339Nano), t.Timestamp.UTC().Unix(),
-		t.Harness, nullable(t.Client), nullable(t.Provider), nullable(t.Model), nullable(t.ReasoningEffort), nullable(t.Project), nullable(t.CWD),
-		t.SessionID, t.RecordID, nullable(t.TurnID), t.EventKind,
-		t.Usage.InputTokens, t.Usage.CacheReadTokens, t.Usage.CacheWriteTokens, t.Usage.PromptTokens,
-		t.Usage.OutputTokens, t.Usage.ReasoningTokens, t.Usage.NativeInputTokens, t.Usage.NativeTotalTokens,
-		string(t.Usage.Semantics), string(t.Usage.Basis), t.ToolCalls, t.ToolErrors, t.CostUSD,
-		t.SourceFile, t.SourceLine,
+func nullableInt64(v *int64) any {
+	if v == nil {
+		return nil
 	}
+	return *v
+}
+
+func nullableFloat64(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 // dedupeBatch collapses repeated identities inside one batch, keeping the
@@ -365,17 +393,102 @@ func (d *DB) InsertTurns(ctx context.Context, turns []model.Turn) (int, error) {
 	return d.CommitFile(ctx, turns, nil)
 }
 
+const createStageTableSQL = `
+CREATE TEMP TABLE IF NOT EXISTS _ingest_turns_stage (
+  ts TEXT NOT NULL,
+  ts_unix BIGINT NOT NULL,
+  harness TEXT NOT NULL,
+  client TEXT,
+  provider TEXT,
+  model TEXT,
+  reasoning_effort TEXT,
+  project TEXT,
+  cwd TEXT,
+  git_branch TEXT,
+  session_id TEXT NOT NULL,
+  session_title TEXT,
+  record_id TEXT NOT NULL,
+  turn_id TEXT,
+  event_kind TEXT NOT NULL,
+  input_tokens BIGINT NOT NULL,
+  cache_read_tokens BIGINT NOT NULL,
+  cache_write_tokens BIGINT NOT NULL,
+  prompt_tokens BIGINT NOT NULL,
+  output_tokens BIGINT NOT NULL,
+  reasoning_tokens BIGINT NOT NULL,
+  native_input_tokens BIGINT,
+  native_total_tokens BIGINT,
+  usage_semantics TEXT NOT NULL,
+  usage_basis TEXT NOT NULL,
+  tool_calls BIGINT NOT NULL,
+  tool_errors BIGINT NOT NULL,
+  cost_usd DOUBLE,
+  source_file TEXT NOT NULL,
+  source_line BIGINT NOT NULL
+)`
+
+var mergeFromStageSQL = "INSERT INTO agent_turns (" + strings.Join(insertColumns, ", ") + ") " +
+	"SELECT " + strings.Join(insertColumns, ", ") + " FROM _ingest_turns_stage" + insertConflictClause
+
+const mergeSessionsFromStageSQL = `
+INSERT INTO agent_sessions (harness, session_id, session_title, cwd, project, git_branch, source_file, updated_at)
+SELECT
+  harness,
+  session_id,
+  arg_max(session_title, ts_unix) FILTER (WHERE session_title IS NOT NULL),
+  arg_max(cwd, ts_unix) FILTER (WHERE cwd IS NOT NULL),
+  arg_max(project, ts_unix) FILTER (WHERE project IS NOT NULL),
+  arg_max(git_branch, ts_unix) FILTER (WHERE git_branch IS NOT NULL),
+  arg_max(source_file, ts_unix) FILTER (WHERE source_file IS NOT NULL),
+  ?
+FROM _ingest_turns_stage
+WHERE session_id != ''
+GROUP BY harness, session_id
+ON CONFLICT (harness, session_id) DO UPDATE SET
+  session_title = COALESCE(excluded.session_title, agent_sessions.session_title),
+  cwd = COALESCE(excluded.cwd, agent_sessions.cwd),
+  project = COALESCE(excluded.project, agent_sessions.project),
+  git_branch = COALESCE(excluded.git_branch, agent_sessions.git_branch),
+  source_file = COALESCE(excluded.source_file, agent_sessions.source_file),
+  updated_at = excluded.updated_at`
+
 // CommitFile stores one file's turns and its checkpoint in a single
-// transaction, returning how many rows were new. Atomicity is the point: a
-// checkpoint that outlived a rolled-back insert would skip evidence forever,
-// and one commit per file instead of two roughly halves the cost of building a
-// store from scratch. Pass a nil checkpoint to write turns only.
+// transaction, returning how many rows were new. Pass a nil checkpoint to write
+// turns only.
 func (d *DB) CommitFile(ctx context.Context, turns []model.Turn, cp *Checkpoint) (int, error) {
+	var cps []Checkpoint
+	if cp != nil {
+		cps = []Checkpoint{*cp}
+	}
+	return d.CommitBatch(ctx, turns, cps)
+}
+
+// CommitBatch stores a batch of files' turns and their checkpoints in a single
+// atomic transaction, returning how many turn rows were newly inserted.
+//
+// Bulk turn ingestion uses DuckDB's native Appender into a connection-local
+// temp table followed by one set-based INSERT ... ON CONFLICT merge, avoiding
+// the per-statement SQL parsing and parameter-binding overhead of multi-row
+// VALUES inserts.
+func (d *DB) CommitBatch(ctx context.Context, turns []model.Turn, cps []Checkpoint) (int, error) {
 	turns = dedupeBatch(turns)
-	if len(turns) == 0 && cp == nil {
+	if len(turns) == 0 && len(cps) == 0 {
 		return 0, nil
 	}
-	tx, err := d.sql.BeginTx(ctx, nil)
+
+	conn, err := d.sql.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+
+	if len(turns) > 0 {
+		if _, err := conn.ExecContext(ctx, createStageTableSQL); err != nil {
+			return 0, err
+		}
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -386,26 +499,28 @@ func (d *DB) CommitFile(ctx context.Context, turns []model.Turn, cp *Checkpoint)
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_turns`).Scan(&before); err != nil {
 			return 0, err
 		}
-		for start := 0; start < len(turns); start += insertRowsPerStatement {
-			end := start + insertRowsPerStatement
-			if end > len(turns) {
-				end = len(turns)
-			}
-			chunk := turns[start:end]
-			args := make([]any, 0, len(chunk)*len(insertColumns))
-			for _, t := range chunk {
-				args = append(args, turnArgs(t)...)
-			}
-			if _, err := tx.ExecContext(ctx, insertStatement(len(chunk)), args...); err != nil {
-				return 0, err
-			}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM _ingest_turns_stage`); err != nil {
+			return 0, err
+		}
+		if err := appendStageRows(conn, turns); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, mergeFromStageSQL); err != nil {
+			return 0, err
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		if _, err := tx.ExecContext(ctx, mergeSessionsFromStageSQL, now); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM _ingest_turns_stage`); err != nil {
+			return 0, err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_turns`).Scan(&after); err != nil {
 			return 0, err
 		}
 	}
-	if cp != nil {
-		if err := saveCheckpointTx(ctx, tx, *cp); err != nil {
+	for _, cp := range cps {
+		if err := saveCheckpointTx(ctx, tx, cp); err != nil {
 			return 0, err
 		}
 	}
@@ -413,6 +528,26 @@ func (d *DB) CommitFile(ctx context.Context, turns []model.Turn, cp *Checkpoint)
 		return 0, err
 	}
 	return int(after - before), nil
+}
+
+func appendStageRows(conn *sql.Conn, turns []model.Turn) error {
+	return conn.Raw(func(driverConn any) error {
+		dc, ok := driverConn.(driver.Conn)
+		if !ok {
+			return fmt.Errorf("unexpected driver connection type %T", driverConn)
+		}
+		app, err := duckdb.NewAppender(dc, "temp", "main", "_ingest_turns_stage")
+		if err != nil {
+			return err
+		}
+		for _, t := range turns {
+			if err := app.AppendRow(turnDriverValues(t)...); err != nil {
+				_ = app.Close()
+				return err
+			}
+		}
+		return app.Close()
+	})
 }
 
 // Checkpoint records where a scan stopped inside one session file.

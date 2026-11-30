@@ -78,7 +78,10 @@ type LogRow struct {
 	Model           *string   `json:"model"`
 	ReasoningEffort *string   `json:"reasoning_effort"`
 	Project         *string   `json:"project"`
+	CWD             *string   `json:"cwd"`
+	GitBranch       *string   `json:"git_branch"`
 	SessionID       string    `json:"session_id"`
+	SessionTitle    *string   `json:"session_title"`
 	TurnID          *string   `json:"turn_id"`
 	RecordID        string    `json:"record_id"`
 	EventKind       string    `json:"event_kind"`
@@ -147,8 +150,9 @@ const (
 // Add a family here in the same change that teaches its adapter to correlate
 // tool results, not before.
 var toolErrorEvidence = map[string]bool{
-	"omp": true,
-	"pi":  true,
+	"antigravity": true,
+	"omp":         true,
+	"pi":          true,
 }
 
 // harnessFamily strips the frontend suffix: codex-desktop and codex-cli are one
@@ -226,22 +230,28 @@ type LogEmptyState struct {
 // future column cannot silently join the API surface: the Logs DTO stays a
 // deliberate list, and content columns are not on it because they do not exist
 // in the schema.
-const logColumns = `ts_unix, harness, client, provider, model, reasoning_effort, project,
-	session_id, record_id, turn_id, event_kind, usage_basis, usage_semantics,
+const logColumns = `ts_unix, harness, client, provider, model, reasoning_effort, project, cwd, git_branch,
+	session_id, session_title, record_id, turn_id, event_kind, usage_basis, usage_semantics,
 	input_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens,
 	output_tokens, reasoning_tokens, native_input_tokens, native_total_tokens,
 	tool_calls, tool_errors, cost_usd, source_file, source_line, interval_ms`
 
-// logSource is agent_turns plus interval_ms, the gap to the previous turn of the
-// same session. The window runs over the whole table before any filter applies,
-// so narrowing the view by model or event kind does not change a row's
-// interval. ts is parsed for millisecond precision: ts_unix is whole seconds,
-// and consecutive calls often land inside one second.
+// logSource is agent_turns enriched with latest session-level metadata from
+// agent_sessions plus interval_ms, the gap to the previous turn of the same
+// session. The window runs over the whole table before any filter applies, so
+// narrowing the view by model or event kind does not change a row's interval.
 //
 // The alias keeps the name agent_turns, so Filter.where applies unchanged.
 const logSource = `(
-	SELECT *, ts_ms - LAG(ts_ms) OVER (PARTITION BY harness, session_id ORDER BY ts_ms, record_id) AS interval_ms
-	FROM (SELECT *, epoch_ms(TRY_CAST(ts AS TIMESTAMPTZ)) AS ts_ms FROM agent_turns)
+	SELECT
+		t.* EXCLUDE (session_title, cwd, project, git_branch),
+		COALESCE(s.session_title, t.session_title) AS session_title,
+		COALESCE(t.cwd, s.cwd) AS cwd,
+		COALESCE(t.project, s.project) AS project,
+		COALESCE(t.git_branch, s.git_branch) AS git_branch,
+		t.ts_ms - LAG(t.ts_ms) OVER (PARTITION BY t.harness, t.session_id ORDER BY t.ts_ms, t.record_id) AS interval_ms
+	FROM (SELECT *, epoch_ms(TRY_CAST(ts AS TIMESTAMPTZ)) AS ts_ms FROM agent_turns) AS t
+	LEFT JOIN agent_sessions AS s ON s.harness = t.harness AND s.session_id = t.session_id
 ) AS agent_turns`
 
 // normalize validates the sort key and clamps the paging values. It returns the
@@ -292,7 +302,19 @@ func QueryLogs(ctx context.Context, db *sql.DB, q LogQuery, pricer Pricer) (LogP
 	}
 
 	where, args := q.Filter.where()
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_turns"+where, args...).Scan(&out.Total); err != nil {
+	countFrom := "agent_turns"
+	if strings.TrimSpace(q.Filter.Search) != "" {
+		countFrom = `(
+			SELECT t.* EXCLUDE (session_title, cwd, project, git_branch),
+				COALESCE(s.session_title, t.session_title) AS session_title,
+				COALESCE(t.cwd, s.cwd) AS cwd,
+				COALESCE(t.project, s.project) AS project,
+				COALESCE(t.git_branch, s.git_branch) AS git_branch
+			FROM agent_turns AS t
+			LEFT JOIN agent_sessions AS s ON s.harness = t.harness AND s.session_id = t.session_id
+		) AS agent_turns`
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+countFrom+where, args...).Scan(&out.Total); err != nil {
 		return LogPage{}, err
 	}
 	if out.Total == 0 {
@@ -363,15 +385,16 @@ func scanLogRow(rows *sql.Rows) (LogRow, error) {
 	var (
 		r                                                       LogRow
 		tsUnix                                                  int64
-		client, provider, model, effort, project, turnID        sql.NullString
+		client, provider, model, effort, project                sql.NullString
+		cwd, gitBranch, sessionTitle, turnID                    sql.NullString
 		nativeInput, nativeTotal, interval                      sql.NullInt64
 		reportedCost                                            sql.NullFloat64
 		toolCalls, toolErrors, sourceLine                       int64
 		eventKind, usageBasis, usageSemantics, sourceFile       string
 		input, cacheRead, cacheWrite, prompt, output, reasoning int64
 	)
-	if err := rows.Scan(&tsUnix, &r.Harness, &client, &provider, &model, &effort, &project,
-		&r.SessionID, &r.RecordID, &turnID, &eventKind, &usageBasis, &usageSemantics,
+	if err := rows.Scan(&tsUnix, &r.Harness, &client, &provider, &model, &effort, &project, &cwd, &gitBranch,
+		&r.SessionID, &sessionTitle, &r.RecordID, &turnID, &eventKind, &usageBasis, &usageSemantics,
 		&input, &cacheRead, &cacheWrite, &prompt, &output, &reasoning, &nativeInput, &nativeTotal,
 		&toolCalls, &toolErrors, &reportedCost, &sourceFile, &sourceLine, &interval); err != nil {
 		return LogRow{}, err
@@ -382,6 +405,9 @@ func scanLogRow(rows *sql.Rows) (LogRow, error) {
 	r.Model = nullString(model)
 	r.ReasoningEffort = nullString(effort)
 	r.Project = nullString(project)
+	r.CWD = nullString(cwd)
+	r.GitBranch = nullString(gitBranch)
+	r.SessionTitle = nullString(sessionTitle)
 	r.TurnID = nullString(turnID)
 	r.EventKind = eventKind
 	r.UsageBasis = usageBasis

@@ -31,6 +31,7 @@ import (
 	"github.com/billyham07/harness-observer/internal/query"
 	"github.com/billyham07/harness-observer/internal/serve"
 	"github.com/billyham07/harness-observer/internal/source"
+	"github.com/billyham07/harness-observer/internal/source/antigravity"
 	"github.com/billyham07/harness-observer/internal/source/claude"
 	"github.com/billyham07/harness-observer/internal/source/codex"
 	"github.com/billyham07/harness-observer/internal/source/grok"
@@ -40,7 +41,7 @@ import (
 	"github.com/billyham07/harness-observer/internal/web"
 )
 
-const defaultSources = "codex,claude,omp,pi,opencode,grok"
+const defaultSources = "codex,claude,omp,pi,opencode,grok,antigravity"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -190,7 +191,7 @@ func debugFlag(fs *flag.FlagSet) func() {
 }
 
 func sourcesFlag(fs *flag.FlagSet) *string {
-	return fs.String("sources", defaultSources, "comma separated: codex,claude,omp,pi,opencode,grok")
+	return fs.String("sources", defaultSources, "comma separated: codex,claude,omp,pi,opencode,grok,antigravity")
 }
 
 func buildSources(spec string) ([]source.FileSource, error) {
@@ -212,6 +213,8 @@ func buildSources(spec string) ([]source.FileSource, error) {
 			out = append(out, opencode.New())
 		case "grok", "grok-build":
 			out = append(out, grok.New(""))
+		case "antigravity", "agy":
+			out = append(out, antigravity.New())
 		default:
 			return nil, fmt.Errorf("unknown source %q", name)
 		}
@@ -600,7 +603,7 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	fmt.Printf("serving %s on http://%s (endpoints: /api/health, /api/query, /api/logs, /api/pricing, /metrics)\n", db.Path(), *addr)
+	fmt.Printf("serving %s on http://%s (endpoints: /api/health, /api/query, /api/sessions, /api/logs, /api/pricing, /metrics)\n", db.Path(), *addr)
 	return serve.Server{DB: db, Pricing: resolver}.ListenAndServe(ctx, *addr)
 }
 

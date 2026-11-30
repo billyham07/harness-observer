@@ -192,6 +192,7 @@ func (s *Source) turnFromMessage(path string, line int, sessionID, msgID string,
 	s.mu.Unlock()
 	rootID := sessionID
 	cwd := ""
+	title := ""
 	if msg.Path != nil {
 		cwd = msg.Path.CWD
 	}
@@ -203,6 +204,15 @@ func (s *Source) turnFromMessage(path string, line int, sessionID, msgID string,
 		}
 		if effort == "" {
 			effort = meta.Variant
+		}
+		title = sanitizeTitle(meta.Title)
+		if rootID != sessionID {
+			s.mu.Lock()
+			rootMeta, rootOK := s.sessions[rootID]
+			s.mu.Unlock()
+			if rootOK && strings.TrimSpace(rootMeta.Title) != "" {
+				title = sanitizeTitle(rootMeta.Title)
+			}
 		}
 	}
 	modelID := firstNonEmpty(msg.ModelID, msg.Model)
@@ -227,6 +237,7 @@ func (s *Source) turnFromMessage(path string, line int, sessionID, msgID string,
 		Project:         projectName(cwd),
 		CWD:             cwd,
 		SessionID:       rootID,
+		SessionTitle:    title,
 		RecordID:        "opencode:" + sessionID + ":" + msgID,
 		TurnID:          msgID,
 		EventKind:       "assistant",
@@ -530,4 +541,11 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func sanitizeTitle(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r\n", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
 }

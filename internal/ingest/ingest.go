@@ -21,14 +21,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/billyham07/harness-observer/internal/model"
 	"github.com/billyham07/harness-observer/internal/source"
 	"github.com/billyham07/harness-observer/internal/store"
+)
+
+// Batch commit thresholds: files and their checkpoints still commit together
+// atomically in one transaction, while avoiding a DuckDB WAL sync per small
+// session file during initial scans or parser-version rebuilds.
+const (
+	commitBatchMaxFiles = 64
+	commitBatchMaxTurns = 4096
 )
 
 // ParserVersion invalidates checkpoints when normalization changes. Bump it
 // whenever an adapter's output for identical bytes would differ; the next run
 // then re-reads affected files instead of trusting stale offsets.
-const ParserVersion = 6
+const ParserVersion = 7
 
 // headFingerprintBytes is how much of a file's head identifies it. Session
 // files start with a session header, so a changed prefix means the file was
@@ -80,6 +89,24 @@ func (in Ingestor) runSource(ctx context.Context, s source.FileSource) (Stats, e
 	}
 	sort.Strings(files)
 	st.FilesDiscovered = len(files)
+
+	var (
+		pendingTurns []model.Turn
+		pendingCPs   []store.Checkpoint
+	)
+	flush := func() error {
+		if len(pendingTurns) == 0 && len(pendingCPs) == 0 {
+			return nil
+		}
+		inserted, insErr := in.DB.CommitBatch(ctx, pendingTurns, pendingCPs)
+		if insErr != nil {
+			return insErr
+		}
+		st.TurnsIngested += inserted
+		pendingTurns = pendingTurns[:0]
+		pendingCPs = pendingCPs[:0]
+		return nil
+	}
 
 	for _, path := range files {
 		if err := ctx.Err(); err != nil {
@@ -166,9 +193,10 @@ func (in Ingestor) runSource(ctx context.Context, s source.FileSource) (Stats, e
 		st.FilesParsed++
 		st.TurnsParsed += len(turns)
 
-		// Turns and their checkpoint commit together. If the process dies
-		// mid-file the whole unit is rolled back and the next run re-reads that
-		// file's tail; a checkpoint can never outlive the rows it accounts for.
+		// Turns and their checkpoints commit together in one transaction. If
+		// the process dies mid-batch the whole unit rolls back and the next run
+		// re-reads those files; a checkpoint can never outlive the rows it
+		// accounts for.
 		checkpoint := store.Checkpoint{
 			Source:          s.Name(),
 			Path:            path,
@@ -179,16 +207,21 @@ func (in Ingestor) runSource(ctx context.Context, s source.FileSource) (Stats, e
 			ParserVersion:   ParserVersion,
 			TurnsIngested:   cumulative + int64(len(turns)),
 		}
-		inserted, insErr := in.DB.CommitFile(ctx, turns, &checkpoint)
-		if insErr != nil {
-			return st, insErr
-		}
-		st.TurnsIngested += inserted
+		pendingTurns = append(pendingTurns, turns...)
+		pendingCPs = append(pendingCPs, checkpoint)
 		for _, t := range turns {
 			if t.Timestamp.After(st.NewestActivity) {
 				st.NewestActivity = t.Timestamp
 			}
 		}
+		if len(pendingCPs) >= commitBatchMaxFiles || len(pendingTurns) >= commitBatchMaxTurns {
+			if err := flush(); err != nil {
+				return st, err
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return st, err
 	}
 	return st, nil
 }

@@ -1,5 +1,5 @@
 -- Reference copy of the schema harness-observer creates and migrates itself
--- (see internal/store/store.go, migrations v1 to v3). Keep the two in sync; the
+-- (see internal/store/store.go, migrations v1 to v6). Keep the two in sync; the
 -- Go migrations are authoritative at runtime.
 --
 -- Engine is DuckDB. Nothing here stores prompts, model responses, tool
@@ -21,7 +21,9 @@ CREATE TABLE agent_turns (
   reasoning_effort TEXT,            -- thinking/effort level, NULL when the source recorded none
   project TEXT,
   cwd TEXT,
+  git_branch TEXT,
   session_id TEXT NOT NULL,
+  session_title TEXT,
   record_id TEXT NOT NULL,          -- stable identity of one usage event, survives replays
   turn_id TEXT,
   event_kind TEXT NOT NULL,         -- assistant, tool-llm, compaction, branch-summary

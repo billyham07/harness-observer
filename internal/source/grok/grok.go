@@ -83,9 +83,11 @@ func (s *Source) Collect(ctx context.Context, w source.Window) ([]model.Turn, er
 
 type summaryFile struct {
 	Info *struct {
-		ID  string `json:"id"`
-		CWD string `json:"cwd"`
+		ID    string `json:"id"`
+		CWD   string `json:"cwd"`
+		Title string `json:"title"`
 	} `json:"info"`
+	Title           string `json:"title"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 	LastActiveAt    string `json:"last_active_at"`
@@ -124,6 +126,7 @@ type grokLine struct {
 
 type parseState struct {
 	SessionID    string           `json:"session_id,omitempty"`
+	SessionTitle string           `json:"session_title,omitempty"`
 	CWD          string           `json:"cwd,omitempty"`
 	Model        string           `json:"model,omitempty"`
 	Client       string           `json:"client,omitempty"`
@@ -148,7 +151,7 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 		ps.Turns = map[string]first{}
 	}
 	dir := filepath.Dir(path)
-	if ps.SessionID == "" || ps.CWD == "" || ps.Model == "" || ps.Effort == "" || ps.Client == "" {
+	if ps.SessionID == "" || ps.SessionTitle == "" || ps.CWD == "" || ps.Model == "" || ps.Effort == "" || ps.Client == "" {
 		sum := readSummary(filepath.Join(dir, "summary.json"))
 		sig := readSignals(filepath.Join(dir, "signals.json"))
 		if ps.SessionID == "" {
@@ -157,6 +160,13 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 			} else {
 				ps.SessionID = filepath.Base(dir)
 			}
+		}
+		if ps.SessionTitle == "" {
+			infoTitle := ""
+			if sum.Info != nil {
+				infoTitle = sum.Info.Title
+			}
+			ps.SessionTitle = sanitizeTitle(firstNonEmpty(sum.Title, infoTitle))
 		}
 		if ps.CWD == "" && sum.Info != nil {
 			ps.CWD = sum.Info.CWD
@@ -250,6 +260,7 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 				Project:         projectName(ps.CWD),
 				CWD:             ps.CWD,
 				SessionID:       ps.SessionID,
+				SessionTitle:    ps.SessionTitle,
 				RecordID:        "grok:" + ps.SessionID + ":" + promptID,
 				TurnID:          promptID,
 				EventKind:       "assistant",
@@ -378,4 +389,11 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func sanitizeTitle(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r\n", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
 }

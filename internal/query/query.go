@@ -170,16 +170,19 @@ var bucketExpr = map[Bucket]string{
 // groupColumns are the only groupable dimensions; the map also prevents SQL
 // injection through a user-supplied --group-by value.
 var groupColumns = map[string]string{
-	"harness":    "harness",
-	"client":     "client",
-	"provider":   "provider",
-	"model":      "model",
-	"effort":     "reasoning_effort",
-	"project":    "project",
-	"event_kind": "event_kind",
-	"basis":      "usage_basis",
-	"semantics":  "usage_semantics",
-	"session":    "session_id",
+	"harness":       "harness",
+	"client":        "client",
+	"provider":      "provider",
+	"model":         "model",
+	"effort":        "reasoning_effort",
+	"project":       "project",
+	"cwd":           "cwd",
+	"git_branch":    "git_branch",
+	"event_kind":    "event_kind",
+	"basis":         "usage_basis",
+	"semantics":     "usage_semantics",
+	"session":       "session_id",
+	"session_title": "session_title",
 }
 
 func GroupDimensions() []string {
@@ -272,8 +275,8 @@ func (f Filter) where() (string, []any) {
 		// value containing % or _ searches for those characters instead of
 		// quietly matching everything.
 		pattern := "%" + escapeLike(term) + "%"
-		clauses = append(clauses, `(COALESCE(model, '') ILIKE ? ESCAPE '\' OR COALESCE(project, '') ILIKE ? ESCAPE '\')`)
-		args = append(args, pattern, pattern)
+		clauses = append(clauses, `(COALESCE(model, '') ILIKE ? ESCAPE '\' OR COALESCE(project, '') ILIKE ? ESCAPE '\' OR COALESCE(cwd, '') ILIKE ? ESCAPE '\' OR COALESCE(session_title, '') ILIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern, pattern)
 	}
 	if clause, tupleArgs := selectionClause(f.Selection); clause != "" {
 		clauses = append(clauses, clause)

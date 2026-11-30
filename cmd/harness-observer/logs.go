@@ -39,7 +39,7 @@ func runLogs(ctx context.Context, args []string) error {
 	session := fs.String("session", "", "exact session id, comma separated")
 	turn := fs.String("turn", "", "exact turn id, comma separated")
 	record := fs.String("record", "", "exact record id, comma separated")
-	search := fs.String("search", "", "case-insensitive substring of model or project (no content is stored or searched)")
+	search := fs.String("search", "", "case-insensitive substring of model, project, cwd or session title (no content is stored or searched)")
 	sortKey := fs.String("sort", string(query.LogSortTime), "sort key: "+strings.Join(query.LogSorts(), ", "))
 	dir := fs.String("dir", "desc", "sort direction: desc or asc")
 	page := fs.Int("page", 1, "1-based page number")
@@ -113,7 +113,7 @@ func printLogTable(w io.Writer, page query.LogPage, withCost bool) error {
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	header := []string{"time", "harness", "model", "effort", "project", "event",
-		"input", "cache_read", "cache_write", "output", "tools", "tool_err", "session", "record"}
+		"input", "cache_read", "cache_write", "output", "tools", "tool_err", "session", "title", "record"}
 	if withCost {
 		header = append(header, "est_usd", "coverage")
 	}
@@ -131,6 +131,7 @@ func printLogTable(w io.Writer, page query.LogPage, withCost bool) error {
 			// "-" is not zero: this adapter does not observe tool failures.
 			intOrDash(r.ToolErrors),
 			r.SessionID,
+			truncateOrDash(r.SessionTitle, 40),
 			r.RecordID,
 		}
 		if withCost {
@@ -174,6 +175,17 @@ func orDash(v *string) string {
 		return "-"
 	}
 	return *v
+}
+
+func truncateOrDash(v *string, limit int) string {
+	if v == nil || strings.TrimSpace(*v) == "" {
+		return "-"
+	}
+	runes := []rune(strings.TrimSpace(*v))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit-1]) + "…"
 }
 
 func intOrDash(v *int64) string {

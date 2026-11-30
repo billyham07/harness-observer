@@ -75,8 +75,12 @@ type entry struct {
 	ParentID  string `json:"parentId"`
 	Timestamp string `json:"timestamp"`
 	CWD       string `json:"cwd"`
-	Provider  string `json:"provider"`
-	ModelID   string `json:"modelId"`
+	// Explicit session titles: Pi writes session_info.name; OMP writes
+	// session.title, title.title and title_change.title.
+	Name     string `json:"name"`
+	Title    string `json:"title"`
+	Provider string `json:"provider"`
+	ModelID  string `json:"modelId"`
 	// ThinkingLevel is only meaningful on thinking_level_change. It is a
 	// pointer because the event distinguishes "no thinking level" (explicit
 	// null) from a level string, and both are evidence.
@@ -97,11 +101,12 @@ type entry struct {
 // an incremental resume. Pi declares them once in the session header and then
 // only on change, so a resumed scan without this would lose attribution.
 type parseState struct {
-	SessionID string `json:"session_id,omitempty"`
-	CWD       string `json:"cwd,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Effort    string `json:"effort,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	SessionTitle string `json:"session_title,omitempty"`
+	CWD          string `json:"cwd,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 }
 
 func (s *Source) ParseFile(path string, st source.FileState, window source.Window) ([]model.Turn, source.FileState, error) {
@@ -126,6 +131,19 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 			}
 			if e.CWD != "" {
 				ps.CWD = e.CWD
+			}
+			if t := sanitizeTitle(e.Title); t != "" {
+				ps.SessionTitle = t
+			}
+			return nil
+		case "session_info":
+			if t := sanitizeTitle(e.Name); t != "" {
+				ps.SessionTitle = t
+			}
+			return nil
+		case "title", "title_change":
+			if t := sanitizeTitle(e.Title); t != "" {
+				ps.SessionTitle = t
 			}
 			return nil
 		case "model_change":
@@ -193,6 +211,11 @@ func (s *Source) ParseFile(path string, st source.FileState, window source.Windo
 	if err != nil {
 		return out, next, err
 	}
+	if ps.SessionTitle != "" {
+		for i := range out {
+			out[i].SessionTitle = ps.SessionTitle
+		}
+	}
 	if meta, marshalErr := json.Marshal(ps); marshalErr == nil {
 		next.Meta = meta
 	}
@@ -226,6 +249,7 @@ func (s *Source) makeTurn(path string, lineNo int, ps parseState, responseID, en
 		Project:         projectName(ps.CWD),
 		CWD:             ps.CWD,
 		SessionID:       ps.SessionID,
+		SessionTitle:    ps.SessionTitle,
 		RecordID:        s.recordID(ps.SessionID, kind, responseID, entryID, timestamp, lineNo),
 		TurnID:          logicalTurnID,
 		EventKind:       kind,
@@ -306,4 +330,11 @@ func projectName(cwd string) string {
 func parseTime(v string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, v)
 	return t
+}
+
+func sanitizeTitle(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r\n", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
 }
