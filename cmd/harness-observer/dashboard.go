@@ -4,11 +4,16 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 
 	"github.com/billyham07/harness-observer/internal/gpui"
 	"github.com/billyham07/harness-observer/internal/logx"
 	"github.com/billyham07/harness-observer/internal/source"
 	"github.com/billyham07/harness-observer/internal/store"
+	"github.com/billyham07/harness-observer/internal/updater"
 	"github.com/billyham07/harness-observer/internal/web"
 )
 
@@ -40,6 +45,7 @@ func runDashboard(ctx context.Context, args []string, kind dashboardKind) error 
 	if kind == dashboardKindWeb {
 		noOpen = fs.Bool("no-open", false, "do not open a browser window")
 	}
+	noUpdateCheck := fs.Bool("no-update-check", false, "disable automatic startup GitHub release check")
 	buildPricing := pricingFlags(fs)
 	debugHelp := "verbose program diagnostics on stderr (also: " + logx.EnvVar + "=debug)"
 	if kind == dashboardKindGPUI {
@@ -63,21 +69,49 @@ func runDashboard(ctx context.Context, args []string, kind dashboardKind) error 
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	dbClosed := false
+	closeDB := func() {
+		if !dbClosed {
+			dbClosed = true
+			_ = db.Close()
+		}
+	}
+	defer closeDB()
+
+	var restartRequested atomic.Bool
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	updOpts := updater.Options{
+		OnRestart: func() {
+			restartRequested.Store(true)
+			cancelRun()
+		},
+	}
+	if *noUpdateCheck {
+		updOpts.CheckTTL = -1
+	}
+	upd := updater.NewManager(updOpts)
 
 	server := &web.Server{
 		DB:             db,
 		Sources:        func() ([]source.FileSource, error) { return buildSources(*spec) },
 		IngestInterval: *interval,
 		Pricing:        resolver,
+		Updater:        upd,
 	}
 
 	if kind == dashboardKindWeb {
-		return server.ListenAndServe(ctx, *addr, noOpen == nil || !*noOpen)
+		serveErr := server.ListenAndServe(runCtx, *addr, noOpen == nil || !*noOpen)
+		closeDB()
+		if restartRequested.Load() {
+			return relaunchAfterUpdate(ensureNoOpenArg(os.Args[1:]))
+		}
+		return serveErr
 	}
 
 	gpui.HideOwnedConsole()
-	inst, err := server.Start(ctx, *addr)
+	inst, err := server.Start(runCtx, *addr)
 	if err != nil {
 		return err
 	}
@@ -88,12 +122,45 @@ func runDashboard(ctx context.Context, args []string, kind dashboardKind) error 
 
 	errc := make(chan error, 1)
 	go func() { errc <- inst.Serve() }()
-	if err := web.WaitReady(ctx, inst.URL); err != nil {
+	if err := web.WaitReady(runCtx, inst.URL); err != nil {
 		return err
 	}
-	if err := gpui.Open(ctx, gpui.Options{URL: inst.URL, Debug: *debug}); err != nil {
-		return err
-	}
+	openErr := gpui.Open(runCtx, gpui.Options{URL: inst.URL, Debug: *debug})
 	_ = inst.Close()
-	return <-errc
+	serveErr := <-errc
+	closeDB()
+
+	if restartRequested.Load() {
+		return relaunchAfterUpdate(os.Args[1:])
+	}
+	if openErr != nil {
+		return openErr
+	}
+	return serveErr
+}
+
+func relaunchAfterUpdate(args []string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate executable for restart: %w", err)
+	}
+	if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
+		exe = resolved
+	}
+	return updater.RelaunchSelf(exe, args)
+}
+
+func ensureNoOpenArg(args []string) []string {
+	out := make([]string, 0, len(args)+1)
+	hasNoOpen := false
+	for _, a := range args {
+		out = append(out, a)
+		if a == "--no-open" || a == "-no-open" || strings.HasPrefix(a, "--no-open=") || strings.HasPrefix(a, "-no-open=") {
+			hasNoOpen = true
+		}
+	}
+	if !hasNoOpen {
+		out = append(out, "--no-open")
+	}
+	return out
 }

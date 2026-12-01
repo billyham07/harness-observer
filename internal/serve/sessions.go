@@ -61,6 +61,7 @@ func (s Server) sessionTranscript(w http.ResponseWriter, r *http.Request) {
 	}
 	tr, err := transcript.Read(r.Context(), src.Harness, src.SessionID, src.SessionTitle, src.SourceFile, transcript.Options{
 		MaxMessages: limit,
+		SessionCWD:  src.CWD,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -93,7 +94,7 @@ func (s Server) sessionMedia(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	media, err := transcript.ReadMedia(r.Context(), src.Harness, src.SessionID, src.SourceFile, mediaID)
+	media, err := transcript.ReadMediaWithCWD(r.Context(), src.Harness, src.SessionID, src.SourceFile, src.CWD, mediaID)
 	if err != nil {
 		if errors.Is(err, transcript.ErrMediaNotFound) {
 			http.NotFound(w, r)

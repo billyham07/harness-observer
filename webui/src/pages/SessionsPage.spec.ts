@@ -110,7 +110,22 @@ const sampleTranscript: SessionTranscript = {
           tool_output: '# AGENTS',
           tool_images: [{ id: 'step-2-t-0', mime_type: 'image/png', alt: 'capture.png' }],
         },
-        { type: 'text', text: 'Quota looks normal.' },
+        {
+          type: 'text',
+          text: 'Quota looks normal.\n\n[六张实机抓帧对照](work/evidence/verified-six.png)',
+          inline_images: [
+            {
+              id: 'md-1234abcd',
+              mime_type: 'image/png',
+              alt: '六张实机抓帧对照',
+              href: 'work/evidence/verified-six.png',
+            },
+          ],
+        },
+        {
+          type: 'image',
+          image: { id: 'md-1234abcd', mime_type: 'image/png', alt: '六张实机抓帧对照' },
+        },
       ],
     },
   ],
@@ -220,6 +235,14 @@ describe('sessions page', () => {
     const toolImg = wrapper.find('.tool-box .media-grid img.img-thumb')
     expect(toolImg.exists()).toBe(true)
     expect(toolImg.attributes('src')).toContain('media_id=step-2-t-0')
+
+    // Clicking a verified local image hyperlink inside Markdown opens the lightbox too.
+    const mediaLink = wrapper.find('a.md-media-link')
+    expect(mediaLink.exists()).toBe(true)
+    await mediaLink.trigger('click')
+    await flushPromises()
+    const linkedLightbox = document.body.querySelector('.lightbox-backdrop img.lightbox-img')
+    expect(linkedLightbox?.getAttribute('src')).toContain('media_id=md-1234abcd')
 
     wrapper.unmount()
   })

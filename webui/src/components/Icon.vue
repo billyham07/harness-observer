@@ -24,6 +24,7 @@ export type IconName =
   | 'search'
   | 'branch'
   | 'external'
+  | 'download'
 
 defineProps<{ name: IconName }>()
 
@@ -58,6 +59,7 @@ const PATHS: Record<IconName, string[]> = {
   search: ['M7.25 12a4.75 4.75 0 1 0 0-9.5 4.75 4.75 0 0 0 0 9.5Z', 'M13.5 13.5 10.7 10.7'],
   branch: ['M5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z', 'M5 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z', 'M11 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z', 'M5 6.5V10', 'M11 8.5c0 1.8-1.5 3-4.5 3'],
   external: ['M9.5 3H13v3.5', 'M13 3 7.5 8.5', 'M11.5 9v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h3'],
+  download: ['M8 2.5v7.5', 'M5 7.5 8 10.5l3-3', 'M3 13h10'],
 }
 </script>
 

@@ -16,6 +16,7 @@ import (
 	"github.com/billyham07/harness-observer/internal/model"
 	"github.com/billyham07/harness-observer/internal/source"
 	"github.com/billyham07/harness-observer/internal/store"
+	"github.com/billyham07/harness-observer/internal/updater"
 )
 
 // slowSource stands in for a large session tree: it counts concurrent parses so
@@ -348,5 +349,61 @@ func TestWaitReadyFailsWhenContextIsAlreadyDone(t *testing.T) {
 	err := WaitReady(ctx, "http://127.0.0.1:9")
 	if err == nil {
 		t.Fatal("expected an error against a cancelled context")
+	}
+}
+
+func TestUpdateEndpoints(t *testing.T) {
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/billyham07/harness-observer/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","name":"v0.2.0","html_url":"https://github.com/billyham07/harness-observer/releases/tag/v0.2.0","assets":[]}`))
+	}))
+	defer gh.Close()
+
+	s := newTestServer(t, writeSlowSource(t, 0))
+	s.Updater = updater.NewManager(updater.Options{
+		APIBase:           gh.URL,
+		CurrentVersion:    "v0.1.9",
+		ExePath:           filepath.Join(t.TempDir(), "harness-observer"),
+		AllowInsecureHost: true,
+	})
+	h := s.Handler()
+
+	// Initial GET /api/update returns idle status.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/update", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/update returned %d", rec.Code)
+	}
+	var st updater.Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.CurrentVersion != "v0.1.9" || st.UpdateAvailable {
+		t.Fatalf("unexpected initial status: %+v", st)
+	}
+
+	// POST /api/update/check discovers v0.2.0.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/update/check", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/update/check returned %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.UpdateAvailable || st.Latest == nil || st.Latest.TagName != "v0.2.0" {
+		t.Fatalf("expected v0.2.0 update available, got %+v", st)
+	}
+
+	// GET on POST-only endpoints returns 405.
+	for _, path := range []string{"/api/update/check", "/api/update/apply"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET %s returned %d, want 405", path, rec.Code)
+		}
 	}
 }

@@ -29,12 +29,22 @@ type Media struct {
 // the local session file (strictly read-only). Only verified raster images are
 // returned.
 func ReadMedia(ctx context.Context, harness, sessionID, sourceFile, mediaID string) (Media, error) {
+	return ReadMediaWithCWD(ctx, harness, sessionID, sourceFile, "", mediaID)
+}
+
+// ReadMediaWithCWD resolves one image referenced by a transcript's ImageRef.ID,
+// using sessionCWD (when available) to resolve relative local image links
+// written inside Markdown messages.
+func ReadMediaWithCWD(ctx context.Context, harness, sessionID, sourceFile, sessionCWD, mediaID string) (Media, error) {
 	if strings.TrimSpace(sourceFile) == "" || strings.TrimSpace(mediaID) == "" {
 		return Media{}, ErrMediaNotFound
 	}
 	info, err := os.Stat(sourceFile)
 	if err != nil || info.IsDir() {
 		return Media{}, ErrMediaNotFound
+	}
+	if strings.HasPrefix(mediaID, mdMediaIDPrefix) {
+		return readMarkdownLinkedMedia(ctx, harness, sessionID, sourceFile, sessionCWD, mediaID)
 	}
 
 	switch harnessFamily(harness) {

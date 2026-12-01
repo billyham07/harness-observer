@@ -32,6 +32,7 @@ import (
 	"github.com/billyham07/harness-observer/internal/serve"
 	"github.com/billyham07/harness-observer/internal/source"
 	"github.com/billyham07/harness-observer/internal/store"
+	"github.com/billyham07/harness-observer/internal/updater"
 )
 
 //go:embed assets
@@ -57,6 +58,8 @@ type Server struct {
 	// read-only with respect to session evidence: prices are applied per query
 	// and nothing about them is ever written back into the store.
 	Pricing *pricing.Resolver
+	// Updater checks GitHub Releases and performs verified in-place upgrades.
+	Updater *updater.Manager
 
 	ingester *ingester
 }
@@ -69,6 +72,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/pricing/refresh", s.refreshPricing)
 	mux.HandleFunc("/api/pricing/catalog", s.pricingCatalog)
 	mux.HandleFunc("/api/pricing/overrides", s.pricingOverrides)
+	mux.HandleFunc("/api/update", s.updateStatus)
+	mux.HandleFunc("/api/update/check", s.updateCheck)
+	mux.HandleFunc("/api/update/apply", s.updateApply)
 
 	mux.Handle("/", dashboard())
 	return mux
@@ -150,6 +156,9 @@ func (s *Server) Start(ctx context.Context, addr string) (*Instance, error) {
 	}
 	ingestCtx, stopIngest := context.WithCancel(ctx)
 	go s.ingester.loop(ingestCtx)
+	if s.Updater != nil {
+		s.Updater.MaybeCheck(ingestCtx)
+	}
 
 	return &Instance{
 		URL:        "http://" + listener.Addr().String() + "/",
@@ -346,6 +355,64 @@ func (s *Server) pricingOverrides(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "use GET, PUT or DELETE", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) updateStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "use GET", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Updater == nil {
+		writeJSON(w, updater.Status{
+			CurrentVersion:   buildinfo.Version(),
+			Platform:         runtime.GOOS + "-" + runtime.GOARCH,
+			Repo:             updater.DefaultRepo,
+			State:            updater.StateIdle,
+			IsDevBuild:       updater.IsDevVersion(buildinfo.Version()),
+			CanSelfUpdate:    false,
+			SelfUpdateReason: "updater is not configured in this server",
+		})
+		return
+	}
+	writeJSON(w, s.Updater.Status())
+}
+
+func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "use POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Updater == nil {
+		http.Error(w, "updater is not configured", http.StatusNotFound)
+		return
+	}
+	st, _ := s.Updater.Check(r.Context())
+	writeJSON(w, st)
+}
+
+func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "use POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Updater == nil {
+		http.Error(w, "updater is not configured", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Force bool `json:"force"`
+	}
+	if r.Body != nil {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+		_ = dec.Decode(&body)
+	}
+	st, err := s.Updater.StartApply(r.Context(), body.Force)
+	if err != nil {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, st)
+		return
+	}
+	writeJSON(w, st)
 }
 
 // Status is what the dashboard shows about freshness.

@@ -29,4 +29,25 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('src="https://example.com/a.png"')
     expect(html).not.toContain('image/svg+xml')
   })
+
+  it('rewrites verified local session image links and inline images via mediaMap', () => {
+    const html = renderMarkdown(
+      '[六张实机抓帧对照](work/evidence/verified-six.png)\n\n![内联图](<work/evidence/my shot.jpg>)',
+      {
+        'work/evidence/verified-six.png': {
+          src: '/api/sessions/media?harness=pi&session_id=s1&media_id=md-1111',
+          alt: '六张实机抓帧对照',
+          mime: 'image/png',
+        },
+        'work/evidence/my shot.jpg': {
+          src: '/api/sessions/media?harness=pi&session_id=s1&media_id=md-2222',
+          alt: '内联图',
+          mime: 'image/jpeg',
+        },
+      },
+    )
+    expect(html).toContain('class="md-media-link"')
+    expect(html).toContain('data-media-src="/api/sessions/media?harness=pi&amp;session_id=s1&amp;media_id=md-1111"')
+    expect(html).toContain('<img class="md-inline-img" src="/api/sessions/media?harness=pi&amp;session_id=s1&amp;media_id=md-2222" alt="内联图"')
+  })
 })

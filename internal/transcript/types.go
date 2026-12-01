@@ -17,6 +17,9 @@ type Options struct {
 	MaxToolOutput int
 	MaxToolInput  int
 	MaxTextBlock  int
+	// SessionCWD is the session's working directory (from the store), used to
+	// resolve relative local image links written inside Markdown messages.
+	SessionCWD string
 }
 
 func (o Options) withDefaults() Options {
@@ -69,6 +72,7 @@ type ImageRef struct {
 	ID       string `json:"id"`
 	MimeType string `json:"mime_type,omitempty"`
 	Alt      string `json:"alt,omitempty"`
+	Href     string `json:"href,omitempty"`
 }
 
 type Block struct {
@@ -79,6 +83,7 @@ type Block struct {
 	ToolInput       string     `json:"tool_input,omitempty"`
 	ToolOutput      string     `json:"tool_output,omitempty"`
 	ToolImages      []ImageRef `json:"tool_images,omitempty"`
+	InlineImages    []ImageRef `json:"inline_images,omitempty"`
 	Image           *ImageRef  `json:"image,omitempty"`
 	IsError         bool       `json:"is_error,omitempty"`
 	OutputTruncated bool       `json:"output_truncated,omitempty"`

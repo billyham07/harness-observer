@@ -10,6 +10,7 @@ import type {
   SessionPage,
   SessionTranscript,
   UnpricedModel,
+  UpdateStatus,
 } from './types'
 
 /** Scalar values a request accepts as an extra query parameter. */
@@ -125,6 +126,33 @@ export const api = {
   refreshPricing: () => sendJSON<{ status?: unknown; error?: string }>('/api/pricing/refresh', 'POST'),
 
   status: (signal?: AbortSignal) => getJSON<IngestStatus>('/api/status', new URLSearchParams(), {}, signal),
+
+  health: (signal?: AbortSignal) =>
+    getJSON<{ status: string; version?: string }>('/api/health', new URLSearchParams(), {}, signal),
+
+  updateStatus: (signal?: AbortSignal) =>
+    getJSON<UpdateStatus>('/api/update', new URLSearchParams(), {}, signal),
+
+  checkUpdate: () => sendJSON<UpdateStatus>('/api/update/check', 'POST'),
+
+  applyUpdate: async (force = false): Promise<UpdateStatus> => {
+    const res = await fetch('/api/update/apply', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force }),
+    })
+    const text = await res.text()
+    try {
+      const parsed = JSON.parse(text) as UpdateStatus
+      if (!res.ok) {
+        throw new ApiError(parsed.error || res.statusText, res.status)
+      }
+      return parsed
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      throw new ApiError(text.trim() || res.statusText, res.status)
+    }
+  },
 
   /** Ask for an ingestion run. The outcome is read back from /api/status. */
   scan: async (): Promise<void> => {

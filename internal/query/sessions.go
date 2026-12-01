@@ -396,6 +396,7 @@ type SessionSource struct {
 	Harness      string
 	SessionID    string
 	SessionTitle string
+	CWD          string
 	SourceFile   string
 }
 
@@ -405,7 +406,7 @@ func LookupSessionSource(ctx context.Context, db *sql.DB, harness, sessionID str
 	if harness == "" || sessionID == "" {
 		return SessionSource{}, false, nil
 	}
-	var title, src sql.NullString
+	var title, cwd, src sql.NullString
 	err := db.QueryRowContext(ctx, `
 		SELECT
 			COALESCE(
@@ -413,13 +414,17 @@ func LookupSessionSource(ctx context.Context, db *sql.DB, harness, sessionID str
 				arg_max(session_title, ts_unix) FILTER (WHERE session_title IS NOT NULL)
 			),
 			COALESCE(
+				arg_max(cwd, ts_unix) FILTER (WHERE cwd IS NOT NULL AND TRIM(cwd) != ''),
+				(SELECT cwd FROM agent_sessions WHERE harness = ? AND session_id = ? LIMIT 1)
+			),
+			COALESCE(
 				arg_max(source_file, ts_unix) FILTER (WHERE source_file IS NOT NULL AND TRIM(source_file) != ''),
 				(SELECT source_file FROM agent_sessions WHERE harness = ? AND session_id = ? LIMIT 1)
 			)
 		FROM agent_turns
 		WHERE harness = ? AND session_id = ?`,
-		harness, sessionID, harness, sessionID, harness, sessionID,
-	).Scan(&title, &src)
+		harness, sessionID, harness, sessionID, harness, sessionID, harness, sessionID,
+	).Scan(&title, &cwd, &src)
 	if err != nil {
 		return SessionSource{}, false, err
 	}
@@ -430,6 +435,7 @@ func LookupSessionSource(ctx context.Context, db *sql.DB, harness, sessionID str
 		Harness:      harness,
 		SessionID:    sessionID,
 		SessionTitle: strings.TrimSpace(title.String),
+		CWD:          strings.TrimSpace(cwd.String),
 		SourceFile:   strings.TrimSpace(src.String),
 	}, true, nil
 }

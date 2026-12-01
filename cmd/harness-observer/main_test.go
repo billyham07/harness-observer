@@ -47,7 +47,7 @@ func TestUsageListsEveryCommand(t *testing.T) {
 	var buf bytes.Buffer
 	usage(&buf)
 	out := buf.String()
-	for _, command := range []string{"gpui", "web", "collect", "ingest", "doctor", "query", "logs", "serve", "pricing", "version"} {
+	for _, command := range []string{"gpui", "web", "collect", "ingest", "doctor", "query", "logs", "serve", "pricing", "update", "version"} {
 		if !strings.Contains(out, "\n  "+command+" ") {
 			t.Errorf("usage does not list %q:\n%s", command, out)
 		}

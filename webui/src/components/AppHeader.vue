@@ -1,17 +1,34 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { currentLang, t, toggleLang } from '@/i18n'
 import { SERIES } from '@/lib/palette'
 import { navigate, state } from '@/composables/useQueryState'
 import { useRefresh } from '@/composables/useRefresh'
 import { useTheme } from '@/composables/useTheme'
+import { useUpdate } from '@/composables/useUpdate'
 import Icon from './Icon.vue'
+import UpdateModal from './UpdateModal.vue'
 
 const { status, label, tone } = useRefresh()
 const { choice, cycle } = useTheme()
+const {
+  status: updateStatus,
+  hasUpdate,
+  busy: updateBusy,
+  init: initUpdate,
+  stop: stopUpdate,
+  openModal: openUpdateModal,
+} = useUpdate()
+
+onMounted(() => initUpdate())
+onBeforeUnmount(() => stopUpdate())
+
 const themeIcon = computed(() => (choice.value === 'light' ? 'sun' : choice.value === 'dark' ? 'moon' : 'auto'))
 const themeLabel = computed(() => `${t('theme.title')}: ${t(`theme.${choice.value}` as 'theme.auto')}`)
 const wide = computed(() => state.view === 'sessions')
+const updateBtnTitle = computed(() =>
+  t('update.btnTitle', { version: updateStatus.value?.current_version || status.value?.version || 'dev' }),
+)
 
 const statusTitle = computed(() => {
   const lines = [t('status.title')]
@@ -60,6 +77,19 @@ const statusTitle = computed(() => {
       <div class="utils">
         <button
           type="button"
+          class="util"
+          :class="{ 'util-update-pill': hasUpdate || updateBusy }"
+          :title="updateBtnTitle"
+          :aria-label="updateBtnTitle"
+          @click="openUpdateModal()"
+        >
+          <Icon name="download" />
+          <span v-if="hasUpdate && updateStatus?.latest" class="update-pill-text">
+            {{ t('update.availablePill', { version: updateStatus.latest.tag_name }) }}
+          </span>
+        </button>
+        <button
+          type="button"
           class="util lang"
           :title="t('lang.title')"
           :aria-label="t('lang.title')"
@@ -72,6 +102,7 @@ const statusTitle = computed(() => {
         </button>
       </div>
     </div>
+    <UpdateModal />
   </header>
 </template>
 
@@ -253,6 +284,27 @@ const statusTitle = computed(() => {
 .lang {
   font-size: 12px;
   font-weight: 700;
+}
+
+.util-update-pill {
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.util-update-pill:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.update-pill-text {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 @media (max-width: 820px) {

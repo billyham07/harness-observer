@@ -38,12 +38,15 @@ import (
 	"github.com/billyham07/harness-observer/internal/source/opencode"
 	"github.com/billyham07/harness-observer/internal/source/pi"
 	"github.com/billyham07/harness-observer/internal/store"
+	"github.com/billyham07/harness-observer/internal/updater"
 	"github.com/billyham07/harness-observer/internal/web"
 )
 
 const defaultSources = "codex,claude,omp,pi,opencode,grok,antigravity"
 
 func main() {
+	updater.CleanupOldFiles()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -69,13 +72,15 @@ func main() {
 		err = runGPUI(ctx, args)
 	case "pricing":
 		err = runPricing(ctx, args)
+	case "update":
+		err = runUpdate(ctx, args)
 	case "help", "-h", "-help", "--help":
 		usage(os.Stdout)
 	case "version", "-version", "--version", "-V":
 		printVersion(os.Stdout)
 	default:
 		usage(os.Stderr)
-		err = fmt.Errorf("unknown command %q (try: gpui, web, collect, ingest, doctor, query, logs, serve, pricing, version)", command)
+		err = fmt.Errorf("unknown command %q (try: gpui, web, collect, ingest, doctor, query, logs, serve, pricing, update, version)", command)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -150,6 +155,7 @@ usage: harness-observer <command> [flags]
   logs      list individual normalized events, filtered and paged
   serve     HTTP/JSON query API + Prometheus /metrics
   pricing   inspect the model pricing catalog behind the cost estimate
+  update    check GitHub Releases and self-update to the latest version
   version   print the build, Go toolchain and store schema versions
 
 Start here:

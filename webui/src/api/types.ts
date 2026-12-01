@@ -225,6 +225,7 @@ export interface TranscriptImage {
   id: string
   mime_type?: string
   alt?: string
+  href?: string
 }
 
 export interface TranscriptBlock {
@@ -235,6 +236,7 @@ export interface TranscriptBlock {
   tool_input?: string
   tool_output?: string
   tool_images?: TranscriptImage[]
+  inline_images?: TranscriptImage[]
   image?: TranscriptImage
   is_error?: boolean
   output_truncated?: boolean
@@ -339,4 +341,43 @@ export interface IngestStatus {
   schema_version?: number
   db?: string
   version?: string
+}
+
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'restarting'
+  | 'done'
+  | 'error'
+
+export interface UpdateRelease {
+  tag_name: string
+  name?: string
+  body?: string
+  html_url?: string
+  published_at?: string
+  asset_name?: string
+  asset_url?: string
+  asset_size?: number
+  asset_digest?: string
+}
+
+export interface UpdateStatus {
+  current_version: string
+  platform: string
+  repo: string
+  state: UpdateState
+  update_available: boolean
+  is_dev_build: boolean
+  can_self_update: boolean
+  self_update_reason?: string
+  checked_at?: string
+  latest?: UpdateRelease | null
+  downloaded_bytes?: number
+  total_bytes?: number
+  target_version?: string
+  error?: string
 }

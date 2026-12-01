@@ -36,6 +36,53 @@ func Read(ctx context.Context, harness, sessionID, sessionTitle, sourceFile stri
 		return out, nil
 	}
 
+	msgs, format, notice, err := readRawMessagesWithMeta(ctx, harness, sessionID, sourceFile, opts)
+	if err != nil {
+		out.Format = format
+		out.Notice = err.Error()
+		return out, nil
+	}
+	if format == "unknown" {
+		out.Format = "unknown"
+		out.Notice = notice
+		return out, nil
+	}
+
+	cwd := strings.TrimSpace(opts.SessionCWD)
+	if cwd == "" {
+		cwd = extractSessionCWD(ctx, harness, sourceFile)
+	}
+	enrichMarkdownLinkedImages(msgs, cwd)
+
+	// Drop empty messages and apply cap.
+	cleaned := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		if len(m.Blocks) == 0 {
+			continue
+		}
+		if m.ID == "" {
+			m.ID = fmt.Sprintf("msg-%d", len(cleaned)+1)
+		}
+		cleaned = append(cleaned, m)
+	}
+	out.Format = format
+	out.Available = true
+	out.Notice = notice
+	out.TotalMessages = len(cleaned)
+	if len(cleaned) > opts.MaxMessages {
+		out.Truncated = true
+		cleaned = cleaned[len(cleaned)-opts.MaxMessages:]
+	}
+	out.Messages = cleaned
+	return out, nil
+}
+
+func readRawMessages(ctx context.Context, harness, sessionID, sourceFile string, opts Options) ([]Message, string, error) {
+	msgs, format, _, err := readRawMessagesWithMeta(ctx, harness, sessionID, sourceFile, opts)
+	return msgs, format, err
+}
+
+func readRawMessagesWithMeta(ctx context.Context, harness, sessionID, sourceFile string, opts Options) ([]Message, string, string, error) {
 	family := harnessFamily(harness)
 	var (
 		msgs   []Message
@@ -68,37 +115,9 @@ func Read(ctx context.Context, harness, sessionID, sessionTitle, sourceFile stri
 		format = "antigravity-sqlite"
 		msgs, notice, err = readAntigravitySQLite(ctx, sourceFile, opts)
 	default:
-		out.Format = "unknown"
-		out.Notice = fmt.Sprintf("Transcript decoding is not implemented for harness %q.", harness)
-		return out, nil
+		return nil, "unknown", fmt.Sprintf("Transcript decoding is not implemented for harness %q.", harness), nil
 	}
-	if err != nil {
-		out.Format = format
-		out.Notice = err.Error()
-		return out, nil
-	}
-
-	// Drop empty messages and apply cap.
-	cleaned := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
-		if len(m.Blocks) == 0 {
-			continue
-		}
-		if m.ID == "" {
-			m.ID = fmt.Sprintf("msg-%d", len(cleaned)+1)
-		}
-		cleaned = append(cleaned, m)
-	}
-	out.Format = format
-	out.Available = true
-	out.Notice = notice
-	out.TotalMessages = len(cleaned)
-	if len(cleaned) > opts.MaxMessages {
-		out.Truncated = true
-		cleaned = cleaned[len(cleaned)-opts.MaxMessages:]
-	}
-	out.Messages = cleaned
-	return out, nil
+	return msgs, format, notice, err
 }
 
 func harnessFamily(h string) string {

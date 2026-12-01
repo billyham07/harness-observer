@@ -6,7 +6,7 @@ import type { SessionTranscript, TranscriptBlock, TranscriptImage, TranscriptMes
 import { t } from '@/i18n'
 import { exact, fmt, fmtTime } from '@/lib/format'
 import { Latest } from '@/lib/latest'
-import { renderMarkdown } from '@/lib/markdown'
+import { renderMarkdown, type MarkdownMediaEntry } from '@/lib/markdown'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
@@ -78,12 +78,38 @@ function openPreview(img: TranscriptImage) {
   }
 }
 
+function markdownMediaMap(blk: TranscriptBlock): Record<string, MarkdownMediaEntry> | undefined {
+  const list = blk.inline_images
+  if (!list?.length) return undefined
+  const map: Record<string, MarkdownMediaEntry> = {}
+  for (const img of list) {
+    if (!img.href) continue
+    map[img.href] = {
+      src: mediaUrl(img),
+      alt: img.alt,
+      mime: img.mime_type,
+    }
+  }
+  return Object.keys(map).length ? map : undefined
+}
+
 function onMarkdownClick(e: MouseEvent) {
   const target = e.target
   if (target instanceof HTMLImageElement && target.src) {
     previewImage.value = {
       src: target.src,
       alt: target.alt || '',
+      mime: target.dataset.mediaMime || undefined,
+    }
+    return
+  }
+  const anchor = target instanceof Element ? target.closest<HTMLAnchorElement>('a.md-media-link') : null
+  if (anchor?.dataset.mediaSrc) {
+    e.preventDefault()
+    previewImage.value = {
+      src: anchor.dataset.mediaSrc,
+      alt: anchor.dataset.mediaAlt || anchor.textContent?.trim() || '',
+      mime: anchor.dataset.mediaMime || undefined,
     }
   }
 }
@@ -411,7 +437,7 @@ function msgTokens(msg: TranscriptMessage): string {
                 v-else-if="blk.type === 'text' && blk.text"
                 class="md-body"
                 @click="onMarkdownClick"
-                v-html="renderMarkdown(blk.text)"
+                v-html="renderMarkdown(blk.text, markdownMediaMap(blk))"
               />
             </template>
           </div>

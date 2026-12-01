@@ -377,3 +377,78 @@ func TestReadMediaAcrossHarnesses(t *testing.T) {
 		t.Fatalf("expected invalid blob hash to be rejected")
 	}
 }
+
+func TestReadMarkdownLinkedImages(t *testing.T) {
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "tb375fc-ipados")
+	imgDir := filepath.Join(ws, "work", "evidence", "lock-scanout-20261201")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pngFile := filepath.Join(imgDir, "verified-six.png")
+	if err := os.WriteFile(pngFile, samplePNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jpgFile := filepath.Join(imgDir, "inline shot.jpg")
+	if err := os.WriteFile(jpgFile, sampleJPEGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreferencedFile := filepath.Join(imgDir, "secret.png")
+	if err := os.WriteFile(unreferencedFile, samplePNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakePNG := filepath.Join(imgDir, "not-an-image.png")
+	if err := os.WriteFile(fakePNG, []byte("<svg><script>alert(1)</script></svg>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	piPath := filepath.Join(dir, "pi-links.jsonl")
+	msgText := "确认正常。\n\n" +
+		"[六张实机抓帧对照](work/evidence/lock-scanout-20261201/verified-six.png)\n\n" +
+		"![内联截图](<work/evidence/lock-scanout-20261201/inline shot.jpg>)\n\n" +
+		"[坏图](work/evidence/lock-scanout-20261201/not-an-image.png)\n" +
+		"[不存在](work/evidence/lock-scanout-20261201/missing.png)\n" +
+		"```md\n[代码块中](work/evidence/lock-scanout-20261201/secret.png)\n```\n" +
+		"inline `[行内代码](work/evidence/lock-scanout-20261201/secret.png)`\n"
+	piBody := fmt.Sprintf(`{"type":"session","version":3,"id":"s1","cwd":%q}`, ws) + "\n" +
+		fmt.Sprintf(`{"type":"message","id":"m1","timestamp":"2026-12-01T03:14:22Z","message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, msgText) + "\n"
+	if err := os.WriteFile(piPath, []byte(piBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tr, err := Read(context.Background(), "pi", "s1", "", piPath, Options{})
+	if err != nil || !tr.Available || len(tr.Messages) != 1 {
+		t.Fatalf("Read failed: err=%v tr=%+v", err, tr)
+	}
+	blocks := tr.Messages[0].Blocks
+	// Expect 1 text block (with 2 InlineImages: link + inline ![...]) and 1 appended standalone image block (only for link-style ref, not duplicated for ![...]).
+	if len(blocks) != 2 {
+		t.Fatalf("expected 2 blocks (text + standalone linked image), got %d: %+v", len(blocks), blocks)
+	}
+	if blocks[0].Type != "text" || len(blocks[0].InlineImages) != 2 {
+		t.Fatalf("expected 2 inline images on text block, got %+v", blocks[0].InlineImages)
+	}
+	if blocks[1].Type != "image" || blocks[1].Image == nil {
+		t.Fatalf("expected appended image block for hyperlink, got %+v", blocks[1])
+	}
+	if blocks[1].Image.Alt != "六张实机抓帧对照" || blocks[1].Image.MimeType != "image/png" {
+		t.Fatalf("unexpected linked image metadata: %+v", blocks[1].Image)
+	}
+
+	// Verify both resolved IDs stream through ReadMedia.
+	m1, err := ReadMedia(context.Background(), "pi", "s1", piPath, blocks[1].Image.ID)
+	if err != nil || m1.MimeType != "image/png" || !bytes.Equal(m1.Data, samplePNGBytes) {
+		t.Fatalf("ReadMedia for link image failed: err=%v mime=%q", err, m1.MimeType)
+	}
+	inlineID := blocks[0].InlineImages[1].ID
+	m2, err := ReadMedia(context.Background(), "pi", "s1", piPath, inlineID)
+	if err != nil || m2.MimeType != "image/jpeg" || !bytes.Equal(m2.Data, sampleJPEGBytes) {
+		t.Fatalf("ReadMedia for inline image failed: err=%v mime=%q", err, m2.MimeType)
+	}
+
+	// Security: unreferenced image on disk (even mentioned inside a code block) must NOT be served.
+	secretID := formatMarkdownMediaID(normalizeMediaPathKey(unreferencedFile))
+	if _, err := ReadMedia(context.Background(), "pi", "s1", piPath, secretID); err == nil {
+		t.Fatalf("expected code-block / unreferenced image %s to be rejected", secretID)
+	}
+}
