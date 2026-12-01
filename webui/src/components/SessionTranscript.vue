@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { NInput } from 'naive-ui'
 import { api, isAbort } from '@/api/client'
-import type { SessionTranscript, TranscriptBlock, TranscriptMessage } from '@/api/types'
+import type { SessionTranscript, TranscriptBlock, TranscriptImage, TranscriptMessage } from '@/api/types'
 import { t } from '@/i18n'
 import { exact, fmt, fmtTime } from '@/lib/format'
 import { Latest } from '@/lib/latest'
@@ -25,13 +25,17 @@ const textOnly = ref(false)
 const expandThinking = ref(false)
 const expandTools = ref(false)
 const openBlocks = reactive<Record<string, boolean>>({})
+const failedMedia = reactive<Record<string, boolean>>({})
+const previewImage = ref<{ src: string; alt: string; mime?: string } | null>(null)
 const copied = ref('')
 
 async function load() {
   const { id, signal } = latest.begin()
   loading.value = true
   error.value = ''
+  previewImage.value = null
   for (const k of Object.keys(openBlocks)) delete openBlocks[k]
+  for (const k of Object.keys(failedMedia)) delete failedMedia[k]
   try {
     const res = await api.sessionTranscript(props.harness, props.sessionId, signal)
     if (!latest.isCurrent(id)) return
@@ -50,6 +54,39 @@ watch(
   () => void load(),
   { immediate: true },
 )
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && previewImage.value) {
+    previewImage.value = null
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
+function mediaUrl(img: TranscriptImage): string {
+  const h = transcript.value?.harness || props.harness
+  const sid = transcript.value?.session_id || props.sessionId
+  return api.sessionMediaUrl(h, sid, img.id)
+}
+
+function openPreview(img: TranscriptImage) {
+  previewImage.value = {
+    src: mediaUrl(img),
+    alt: img.alt || '',
+    mime: img.mime_type,
+  }
+}
+
+function onMarkdownClick(e: MouseEvent) {
+  const target = e.target
+  if (target instanceof HTMLImageElement && target.src) {
+    previewImage.value = {
+      src: target.src,
+      alt: target.alt || '',
+    }
+  }
+}
 
 async function copy(val: string) {
   try {
@@ -106,7 +143,9 @@ const filteredMessages = computed<TranscriptMessage[]>(() => {
   const q = search.value.trim().toLowerCase()
   const out: TranscriptMessage[] = []
   for (const msg of list) {
-    const blocks = textOnly.value ? msg.blocks.filter((b) => b.type === 'text') : msg.blocks
+    const blocks = textOnly.value
+      ? msg.blocks.filter((b) => b.type === 'text' || b.type === 'image')
+      : msg.blocks
     if (!blocks.length) continue
     if (q) {
       const hit = blocks.some(
@@ -114,7 +153,9 @@ const filteredMessages = computed<TranscriptMessage[]>(() => {
           (b.text && b.text.toLowerCase().includes(q)) ||
           (b.tool_name && b.tool_name.toLowerCase().includes(q)) ||
           (b.tool_input && b.tool_input.toLowerCase().includes(q)) ||
-          (b.tool_output && b.tool_output.toLowerCase().includes(q)),
+          (b.tool_output && b.tool_output.toLowerCase().includes(q)) ||
+          (b.image?.alt && b.image.alt.toLowerCase().includes(q)) ||
+          (b.tool_images?.some((img) => img.alt && img.alt.toLowerCase().includes(q)) ?? false),
       )
       if (!hit) continue
     }
@@ -276,6 +317,9 @@ function msgTokens(msg: TranscriptMessage): string {
                   <span class="badge" :class="blk.is_error ? 'badge-error' : 'badge-ok'">
                     {{ blk.is_error ? t('sessions.transcript.toolError') : t('sessions.transcript.toolOk') }}
                   </span>
+                  <span v-if="blk.tool_images?.length" class="badge badge-media">
+                    {{ t('sessions.transcript.images', { n: exact(blk.tool_images.length) }) }}
+                  </span>
                   <span v-if="!isBlockOpen(msg.id, idx, 'tool_call') && blk.tool_input" class="tool-preview code">
                     {{ previewInput(blk.tool_input) }}
                   </span>
@@ -300,13 +344,73 @@ function msgTokens(msg: TranscriptMessage): string {
                     </div>
                     <pre class="io-pre code" :class="{ 'io-err': blk.is_error }">{{ blk.tool_output }}</pre>
                   </div>
+                  <div v-if="blk.tool_images?.length" class="io-sec">
+                    <div class="io-head">
+                      <span class="eyebrow">{{ t('sessions.transcript.toolImages') }}</span>
+                    </div>
+                    <div class="media-grid">
+                      <figure v-for="img in blk.tool_images" :key="img.id" class="img-card">
+                        <div v-if="failedMedia[img.id]" class="img-fallback">
+                          <span>{{ t('sessions.transcript.imageLoadError') }}</span>
+                          <span v-if="img.alt" class="img-caption">{{ img.alt }}</span>
+                        </div>
+                        <button
+                          v-else
+                          type="button"
+                          class="img-thumb-btn"
+                          :title="t('sessions.transcript.imageZoom')"
+                          @click="openPreview(img)"
+                        >
+                          <img
+                            class="img-thumb"
+                            :src="mediaUrl(img)"
+                            :alt="img.alt || t('sessions.transcript.imageZoom')"
+                            loading="lazy"
+                            @error="failedMedia[img.id] = true"
+                          />
+                        </button>
+                        <figcaption v-if="img.alt || img.mime_type" class="img-meta">
+                          <span v-if="img.alt" class="img-caption">{{ img.alt }}</span>
+                          <span v-if="img.mime_type" class="img-mime code">{{ img.mime_type }}</span>
+                        </figcaption>
+                      </figure>
+                    </div>
+                  </div>
                 </div>
               </div>
+
+              <!-- Image attachment -->
+              <figure v-else-if="blk.type === 'image' && blk.image" class="img-card img-standalone">
+                <div v-if="failedMedia[blk.image.id]" class="img-fallback">
+                  <span>{{ t('sessions.transcript.imageLoadError') }}</span>
+                  <span v-if="blk.image.alt" class="img-caption">{{ blk.image.alt }}</span>
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="img-thumb-btn"
+                  :title="t('sessions.transcript.imageZoom')"
+                  @click="openPreview(blk.image)"
+                >
+                  <img
+                    class="img-thumb"
+                    :src="mediaUrl(blk.image)"
+                    :alt="blk.image.alt || t('sessions.transcript.imageZoom')"
+                    loading="lazy"
+                    @error="failedMedia[blk.image.id] = true"
+                  />
+                </button>
+                <figcaption v-if="blk.image.alt || blk.image.mime_type" class="img-meta">
+                  <span v-if="blk.image.alt" class="img-caption">{{ blk.image.alt }}</span>
+                  <span v-if="blk.image.mime_type" class="img-mime code">{{ blk.image.mime_type }}</span>
+                </figcaption>
+              </figure>
 
               <!-- Markdown text -->
               <div
                 v-else-if="blk.type === 'text' && blk.text"
                 class="md-body"
+                @click="onMarkdownClick"
                 v-html="renderMarkdown(blk.text)"
               />
             </template>
@@ -314,6 +418,39 @@ function msgTokens(msg: TranscriptMessage): string {
         </article>
       </div>
     </template>
+
+    <Teleport to="body">
+      <div
+        v-if="previewImage"
+        class="lightbox-backdrop"
+        role="dialog"
+        aria-modal="true"
+        @click.self="previewImage = null"
+      >
+        <div class="lightbox-frame">
+          <div class="lightbox-bar">
+            <span v-if="previewImage.alt" class="lightbox-title">{{ previewImage.alt }}</span>
+            <span v-if="previewImage.mime" class="badge code">{{ previewImage.mime }}</span>
+            <div class="lightbox-actions">
+              <a
+                class="btn btn-sm"
+                :href="previewImage.src"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ t('sessions.transcript.imageOpen') }}
+              </a>
+              <button type="button" class="btn btn-sm" @click="previewImage = null">
+                {{ t('logs.close') }}
+              </button>
+            </div>
+          </div>
+          <div class="lightbox-stage" @click.self="previewImage = null">
+            <img class="lightbox-img" :src="previewImage.src" :alt="previewImage.alt" />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -702,5 +839,161 @@ function msgTokens(msg: TranscriptMessage): string {
 
 .md-body :deep(a) {
   color: var(--accent);
+}
+
+.md-body :deep(.md-inline-img) {
+  display: block;
+  max-width: min(100%, 520px);
+  max-height: 360px;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  cursor: zoom-in;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
+/* Image attachments & tool result gallery */
+.badge-media {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.media-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.img-card {
+  margin: 0;
+  display: inline-flex;
+  flex-direction: column;
+  max-width: min(100%, 480px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.img-standalone {
+  align-self: flex-start;
+}
+
+.img-thumb-btn {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: var(--surface-2);
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.img-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.img-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.img-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.img-mime {
+  margin-left: auto;
+  flex: none;
+  color: var(--faint);
+}
+
+.img-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Lightbox modal */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(10, 14, 22, 0.84);
+}
+
+.lightbox-frame {
+  display: flex;
+  flex-direction: column;
+  max-width: 94vw;
+  max-height: 92vh;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.lightbox-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightbox-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--surface-2);
+}
+
+.lightbox-img {
+  display: block;
+  max-width: 88vw;
+  max-height: 78vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 </style>

@@ -17,6 +17,15 @@ function safeHref(raw: string | null | undefined): string | null {
   return null
 }
 
+function safeInlineImageSrc(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (/^data:image\/(png|jpe?g|webp|gif|bmp|avif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
 const marked = new Marked({
   gfm: true,
   breaks: true,
@@ -33,6 +42,11 @@ const marked = new Marked({
       return `<a href="${escapeHTML(safe)}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`
     },
     image({ href, text }: Tokens.Image) {
+      const safeSrc = safeInlineImageSrc(href)
+      if (safeSrc) {
+        const alt = escapeHTML(text || '')
+        return `<img class="md-inline-img" src="${escapeHTML(safeSrc)}" alt="${alt}" loading="lazy" />`
+      }
       return escapeHTML(text || href || '[image]')
     },
   },

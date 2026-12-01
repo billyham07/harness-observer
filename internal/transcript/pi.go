@@ -38,6 +38,8 @@ type piBlock struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
 	Input     json.RawMessage `json:"input"`
+	Data      string          `json:"data"`
+	MimeType  string          `json:"mimeType"`
 }
 
 func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, error) {
@@ -65,20 +67,29 @@ func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, err
 
 		switch m.Role {
 		case "user":
-			txt := strings.TrimSpace(extractContentText(m.Content))
-			if txt == "" {
+			txt, imgs := extractPiTextAndImages(m.Content, lineNo)
+			txt = strings.TrimSpace(txt)
+			if txt == "" && len(imgs) == 0 {
 				return
 			}
-			clipped, _ := truncateUTF8(txt, opts.MaxTextBlock)
+			var blks []Block
+			if txt != "" {
+				clipped, _ := truncateUTF8(txt, opts.MaxTextBlock)
+				blks = append(blks, Block{Type: "text", Text: clipped})
+			}
+			for i := range imgs {
+				ref := imgs[i]
+				blks = append(blks, Block{Type: "image", Image: &ref})
+			}
 			msgs = append(msgs, Message{
 				ID:        firstNonEmpty(row.ID, fmt.Sprintf("pi-%d", lineNo)),
 				Role:      "user",
 				Timestamp: ts,
-				Blocks:    []Block{{Type: "text", Text: clipped}},
+				Blocks:    blks,
 			})
 		case "toolResult":
-			outTxt := extractContentText(m.Content)
-			if !attachToolResult(msgs, toolIndex, m.ToolCallID, outTxt, m.IsError, opts.MaxToolOutput) && strings.TrimSpace(outTxt) != "" {
+			outTxt, outImgs := extractPiTextAndImages(m.Content, lineNo)
+			if !attachToolResult(msgs, toolIndex, m.ToolCallID, outTxt, outImgs, m.IsError, opts.MaxToolOutput) && (strings.TrimSpace(outTxt) != "" || len(outImgs) > 0) {
 				clipped, trunc := truncateUTF8(outTxt, opts.MaxToolOutput)
 				msgs = append(msgs, Message{
 					ID:        firstNonEmpty(row.ID, fmt.Sprintf("pi-%d", lineNo)),
@@ -90,6 +101,7 @@ func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, err
 						ToolCallID:      m.ToolCallID,
 						ToolName:        firstNonEmpty(m.ToolName, "tool"),
 						ToolOutput:      clipped,
+						ToolImages:      outImgs,
 						IsError:         m.IsError,
 						OutputTruncated: trunc,
 					}},
@@ -123,6 +135,7 @@ func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, err
 				}
 			} else {
 				var blocks []piBlock
+				imgIdx := 0
 				if json.Unmarshal(raw, &blocks) == nil {
 					for _, b := range blocks {
 						switch b.Type {
@@ -135,6 +148,15 @@ func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, err
 							if strings.TrimSpace(b.Text) != "" {
 								clipped, _ := truncateUTF8(b.Text, opts.MaxTextBlock)
 								msg.Blocks = append(msg.Blocks, Block{Type: "text", Text: clipped})
+							}
+						case "image":
+							if strings.TrimSpace(b.Data) != "" {
+								ref := ImageRef{
+									ID:       formatLineMediaID(lineNo, imgIdx),
+									MimeType: strings.TrimSpace(b.MimeType),
+								}
+								imgIdx++
+								msg.Blocks = append(msg.Blocks, Block{Type: "image", Image: &ref})
 							}
 						case "toolCall", "tool_use":
 							rawArgs := b.Arguments
@@ -163,4 +185,79 @@ func readPiJSONL(ctx context.Context, path string, opts Options) ([]Message, err
 		}
 	})
 	return msgs, err
+}
+
+func extractPiTextAndImages(raw json.RawMessage, lineNo int) (string, []ImageRef) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	if trimmed[0] == '[' {
+		var blocks []piBlock
+		if json.Unmarshal(trimmed, &blocks) == nil {
+			var parts []string
+			var imgs []ImageRef
+			imgIdx := 0
+			for _, b := range blocks {
+				switch b.Type {
+				case "image":
+					if strings.TrimSpace(b.Data) != "" {
+						imgs = append(imgs, ImageRef{
+							ID:       formatLineMediaID(lineNo, imgIdx),
+							MimeType: strings.TrimSpace(b.MimeType),
+						})
+						imgIdx++
+					}
+				default:
+					if strings.TrimSpace(b.Text) != "" {
+						parts = append(parts, b.Text)
+					}
+				}
+			}
+			return strings.Join(parts, "\n"), imgs
+		}
+	}
+	return extractContentText(trimmed), nil
+}
+
+func readPiMedia(ctx context.Context, path, mediaID string) (Media, error) {
+	lineNo, targetIdx, ok := parseLineMediaID(mediaID)
+	if !ok {
+		return Media{}, ErrMediaNotFound
+	}
+	line, err := readJSONLLine(ctx, path, lineNo)
+	if err != nil {
+		return Media{}, err
+	}
+	var row piRow
+	if json.Unmarshal(line, &row) != nil || row.Message == nil {
+		return Media{}, ErrMediaNotFound
+	}
+	trimmed := bytes.TrimSpace(row.Message.Content)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return Media{}, ErrMediaNotFound
+	}
+	var blocks []piBlock
+	if json.Unmarshal(trimmed, &blocks) != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	cur := 0
+	for _, b := range blocks {
+		if b.Type != "image" || strings.TrimSpace(b.Data) == "" {
+			continue
+		}
+		if cur == targetIdx {
+			data := strings.TrimSpace(b.Data)
+			switch {
+			case strings.HasPrefix(data, "blob:sha256:"):
+				return readOMPBlobImage(path, data)
+			case strings.HasPrefix(strings.ToLower(data), "data:"):
+				return decodeDataURLImage(data)
+			default:
+				return decodeBase64Image(data)
+			}
+		}
+		cur++
+	}
+	return Media{}, ErrMediaNotFound
 }

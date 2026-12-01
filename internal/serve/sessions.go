@@ -1,8 +1,10 @@
 package serve
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/billyham07/harness-observer/internal/query"
@@ -65,6 +67,50 @@ func (s Server) sessionTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, tr)
+}
+
+// sessionMedia streams one raster image referenced by /api/sessions/transcript
+// directly from the local session evidence (strictly read-only). Source files
+// are always resolved through the store, never accepted from client parameters.
+func (s Server) sessionMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	harness := strings.TrimSpace(r.URL.Query().Get("harness"))
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	mediaID := strings.TrimSpace(r.URL.Query().Get("media_id"))
+	if harness == "" || sessionID == "" || mediaID == "" {
+		http.Error(w, "harness, session_id and media_id are required", http.StatusBadRequest)
+		return
+	}
+	src, found, err := query.LookupSessionSource(r.Context(), s.DB.SQL(), harness, sessionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	media, err := transcript.ReadMedia(r.Context(), src.Harness, src.SessionID, src.SourceFile, mediaID)
+	if err != nil {
+		if errors.Is(err, transcript.ErrMediaNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", media.MimeType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(media.Data)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = w.Write(media.Data)
 }
 
 // SessionQueryFromValues builds a session list request using the same shared

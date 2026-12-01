@@ -65,13 +65,21 @@ type Usage struct {
 	ReasoningTokens  int64 `json:"reasoning_tokens"`
 }
 
+type ImageRef struct {
+	ID       string `json:"id"`
+	MimeType string `json:"mime_type,omitempty"`
+	Alt      string `json:"alt,omitempty"`
+}
+
 type Block struct {
-	Type            string `json:"type"` // "text" | "thinking" | "tool_call"
-	Text            string `json:"text,omitempty"`
-	ToolCallID      string `json:"tool_call_id,omitempty"`
-	ToolName        string `json:"tool_name,omitempty"`
-	ToolInput       string `json:"tool_input,omitempty"`
-	ToolOutput      string `json:"tool_output,omitempty"`
-	IsError         bool   `json:"is_error,omitempty"`
-	OutputTruncated bool   `json:"output_truncated,omitempty"`
+	Type            string     `json:"type"` // "text" | "thinking" | "tool_call" | "image"
+	Text            string     `json:"text,omitempty"`
+	ToolCallID      string     `json:"tool_call_id,omitempty"`
+	ToolName        string     `json:"tool_name,omitempty"`
+	ToolInput       string     `json:"tool_input,omitempty"`
+	ToolOutput      string     `json:"tool_output,omitempty"`
+	ToolImages      []ImageRef `json:"tool_images,omitempty"`
+	Image           *ImageRef  `json:"image,omitempty"`
+	IsError         bool       `json:"is_error,omitempty"`
+	OutputTruncated bool       `json:"output_truncated,omitempty"`
 }

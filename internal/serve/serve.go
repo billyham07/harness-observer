@@ -50,6 +50,7 @@ func (s Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/logs", s.logs)
 	mux.HandleFunc("/api/sessions", s.sessions)
 	mux.HandleFunc("/api/sessions/transcript", s.sessionTranscript)
+	mux.HandleFunc("/api/sessions/media", s.sessionMedia)
 	mux.HandleFunc("/api/hierarchy", s.hierarchy)
 	mux.HandleFunc("/api/facets", s.facets)
 	mux.HandleFunc("/api/pricing", s.pricingStatus)

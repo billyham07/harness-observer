@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -113,16 +115,24 @@ func readAntigravitySQLite(ctx context.Context, path string, opts Options) ([]Me
 
 		switch stepType {
 		case agyStepUserInput:
-			text := parseAgyUserInput(payload)
-			if strings.TrimSpace(text) == "" {
+			text, imgs := parseAgyUserInput(payload, idx)
+			if strings.TrimSpace(text) == "" && len(imgs) == 0 {
 				continue
 			}
-			clipped, _ := truncateUTF8(text, opts.MaxTextBlock)
+			var blks []Block
+			if strings.TrimSpace(text) != "" {
+				clipped, _ := truncateUTF8(text, opts.MaxTextBlock)
+				blks = append(blks, Block{Type: "text", Text: clipped})
+			}
+			for i := range imgs {
+				ref := imgs[i]
+				blks = append(blks, Block{Type: "image", Image: &ref})
+			}
 			msgs = append(msgs, Message{
 				ID:        fmt.Sprintf("step-%d", idx),
 				Role:      "user",
 				Timestamp: ts,
-				Blocks:    []Block{{Type: "text", Text: clipped}},
+				Blocks:    blks,
 			})
 
 		case agyStepPlannerResponse:
@@ -156,7 +166,7 @@ func readAntigravitySQLite(ctx context.Context, path string, opts Options) ([]Me
 			}
 
 		case agyStepToolExecution:
-			callID, toolName, toolArgs, toolOut := parseAgyToolStep(payload, opts)
+			callID, toolName, toolArgs, toolOut, toolImgs := parseAgyToolStep(payload, idx, opts)
 			isErr := len(errorDetails) > 0
 			if isErr && strings.TrimSpace(toolOut) == "" {
 				if utf8.Valid(errorDetails) {
@@ -165,10 +175,10 @@ func readAntigravitySQLite(ctx context.Context, path string, opts Options) ([]Me
 					toolOut = "Tool execution failed (binary error payload)."
 				}
 			}
-			if attachToolResult(msgs, toolIndex, callID, toolOut, isErr, opts.MaxToolOutput) {
+			if attachToolResult(msgs, toolIndex, callID, toolOut, toolImgs, isErr, opts.MaxToolOutput) {
 				continue
 			}
-			if toolName == "" && strings.TrimSpace(toolOut) == "" {
+			if toolName == "" && strings.TrimSpace(toolOut) == "" && len(toolImgs) == 0 {
 				continue
 			}
 			clippedOut, trunc := truncateUTF8(toolOut, opts.MaxToolOutput)
@@ -178,6 +188,7 @@ func readAntigravitySQLite(ctx context.Context, path string, opts Options) ([]Me
 				ToolName:        firstNonEmpty(toolName, "tool"),
 				ToolInput:       toolArgs,
 				ToolOutput:      clippedOut,
+				ToolImages:      toolImgs,
 				IsError:         isErr,
 				OutputTruncated: trunc,
 			}
@@ -347,12 +358,81 @@ func parseAgyUsage(buf []byte) *Usage {
 	return u
 }
 
-// parseAgyUserInput reads step_payload.f19.f2 (verified user prompt text).
-func parseAgyUserInput(payload []byte) string {
+type agyMediaEntry struct {
+	mime      string
+	inline    []byte
+	thumbnail []byte
+	caption   string
+	path      string
+}
+
+func decodeAgyUserMedia(buf []byte) (agyMediaEntry, bool) {
+	fields, err := decodeProto(buf)
+	if err != nil {
+		return agyMediaEntry{}, false
+	}
+	var m agyMediaEntry
+	for _, f := range fields {
+		if f.wireType != wireBytes {
+			continue
+		}
+		switch f.num {
+		case 1:
+			if utf8.Valid(f.bytes) {
+				m.mime = strings.TrimSpace(string(f.bytes))
+			}
+		case 2:
+			if len(f.bytes) > 0 {
+				m.inline = f.bytes
+			}
+		case 4:
+			if utf8.Valid(f.bytes) {
+				m.caption = strings.TrimSpace(string(f.bytes))
+			}
+		case 5:
+			if utf8.Valid(f.bytes) {
+				m.path = strings.TrimSpace(string(f.bytes))
+			}
+		case 6:
+			if len(f.bytes) > 0 {
+				m.thumbnail = f.bytes
+			}
+		}
+	}
+	detected := detectSafeImageMIME(m.inline)
+	if detected == "" {
+		detected = detectSafeImageMIME(m.thumbnail)
+	}
+	isImg := detected != "" || strings.HasPrefix(strings.ToLower(m.mime), "image/")
+	if !isImg || (len(m.inline) == 0 && len(m.thumbnail) == 0 && m.path == "") {
+		return agyMediaEntry{}, false
+	}
+	if detected != "" {
+		m.mime = detected
+	}
+	return m, true
+}
+
+func agyMediaAlt(m agyMediaEntry) string {
+	if m.caption != "" && !strings.EqualFold(m.caption, "file") {
+		return m.caption
+	}
+	if m.path != "" {
+		return filepath.Base(localPathFromURI(m.path))
+	}
+	return ""
+}
+
+// parseAgyUserInput reads step_payload.f19.f2 (verified user prompt text) and
+// step_payload.f19.f9 (repeated Media attachments).
+func parseAgyUserInput(payload []byte, stepIdx int) (string, []ImageRef) {
 	outer, err := decodeProto(payload)
 	if err != nil {
-		return ""
+		return "", nil
 	}
+	var text string
+	var imgs []ImageRef
+	mediaIdx := 0
 	for _, f := range outer {
 		if f.num != 19 || f.wireType != wireBytes {
 			continue
@@ -362,14 +442,29 @@ func parseAgyUserInput(payload []byte) string {
 			continue
 		}
 		for _, sf := range inner {
-			if sf.num == 2 && sf.wireType == wireBytes && utf8.Valid(sf.bytes) {
-				if s := strings.TrimSpace(string(sf.bytes)); s != "" {
-					return s
+			if sf.wireType != wireBytes {
+				continue
+			}
+			switch sf.num {
+			case 2:
+				if text == "" && utf8.Valid(sf.bytes) {
+					if s := strings.TrimSpace(string(sf.bytes)); s != "" {
+						text = s
+					}
+				}
+			case 9:
+				if m, ok := decodeAgyUserMedia(sf.bytes); ok {
+					imgs = append(imgs, ImageRef{
+						ID:       fmt.Sprintf("step-%d-u-%d", stepIdx, mediaIdx),
+						MimeType: m.mime,
+						Alt:      agyMediaAlt(m),
+					})
+					mediaIdx++
 				}
 			}
 		}
 	}
-	return ""
+	return text, imgs
 }
 
 // parseAgyPlannerResponse reads step_payload.f20:
@@ -415,12 +510,32 @@ func parseAgyPlannerResponse(payload []byte, opts Options) (text, thought string
 	return text, thought, calls
 }
 
-// parseAgyToolStep reads step_payload.f5.f4 (ToolCall) and f140.f2.f1 (output text).
-func parseAgyToolStep(payload []byte, opts Options) (callID, name, args, output string) {
+func decodeAgyToolMedia(buf []byte) ([]byte, string, bool) {
+	fields, err := decodeProto(buf)
+	if err != nil {
+		return nil, "", false
+	}
+	var data []byte
+	for _, f := range fields {
+		if f.num == 2 && f.wireType == wireBytes && len(f.bytes) > 0 {
+			data = f.bytes
+		}
+	}
+	mime := detectSafeImageMIME(data)
+	if mime == "" {
+		return nil, "", false
+	}
+	return data, mime, true
+}
+
+// parseAgyToolStep reads step_payload.f5.f4 (ToolCall) and f140.f2.f1 (output text)
+// plus f140.f2.f4 (repeated inline Media returned by tools such as read_file).
+func parseAgyToolStep(payload []byte, stepIdx int, opts Options) (callID, name, args, output string, images []ImageRef) {
 	outer, err := decodeProto(payload)
 	if err != nil {
-		return "", "", "", ""
+		return "", "", "", "", nil
 	}
+	mediaIdx := 0
 	for _, f := range outer {
 		if f.wireType != wireBytes {
 			continue
@@ -448,16 +563,138 @@ func parseAgyToolStep(payload []byte, opts Options) (callID, name, args, output 
 						continue
 					}
 					for _, of := range outFields {
-						if of.num == 1 && of.wireType == wireBytes && utf8.Valid(of.bytes) {
-							output = string(of.bytes)
-							break
+						if of.wireType != wireBytes {
+							continue
+						}
+						switch of.num {
+						case 1:
+							if output == "" && utf8.Valid(of.bytes) {
+								output = string(of.bytes)
+							}
+						case 4:
+							if _, mime, ok := decodeAgyToolMedia(of.bytes); ok {
+								images = append(images, ImageRef{
+									ID:       fmt.Sprintf("step-%d-t-%d", stepIdx, mediaIdx),
+									MimeType: mime,
+								})
+								mediaIdx++
+							}
 						}
 					}
 				}
 			}
 		}
 	}
-	return callID, name, args, output
+	return callID, name, args, output, images
+}
+
+func readAntigravityMedia(ctx context.Context, path, mediaID string) (Media, error) {
+	if strings.HasSuffix(strings.ToLower(path), ".pb") {
+		return Media{}, ErrMediaNotFound
+	}
+	// Format: step-<idx>-<u|t>-<mediaIdx>
+	if !strings.HasPrefix(mediaID, "step-") {
+		return Media{}, ErrMediaNotFound
+	}
+	parts := strings.Split(mediaID, "-")
+	if len(parts) != 4 {
+		return Media{}, ErrMediaNotFound
+	}
+	stepIdx, err1 := strconv.Atoi(parts[1])
+	kind := parts[2]
+	targetIdx, err2 := strconv.Atoi(parts[3])
+	if err1 != nil || err2 != nil || stepIdx < 0 || targetIdx < 0 || (kind != "u" && kind != "t") {
+		return Media{}, ErrMediaNotFound
+	}
+
+	db, err := openSQLiteReadOnly(path)
+	if err != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	defer db.Close()
+
+	var payload []byte
+	if err := db.QueryRowContext(ctx, `SELECT step_payload FROM steps WHERE idx = ? LIMIT 1`, stepIdx).Scan(&payload); err != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	outer, err := decodeProto(payload)
+	if err != nil {
+		return Media{}, ErrMediaNotFound
+	}
+
+	if kind == "u" {
+		cur := 0
+		for _, f := range outer {
+			if f.num != 19 || f.wireType != wireBytes {
+				continue
+			}
+			inner, err := decodeProto(f.bytes)
+			if err != nil {
+				continue
+			}
+			for _, sf := range inner {
+				if sf.num != 9 || sf.wireType != wireBytes {
+					continue
+				}
+				m, ok := decodeAgyUserMedia(sf.bytes)
+				if !ok {
+					continue
+				}
+				if cur == targetIdx {
+					if len(m.inline) > 0 {
+						if res, err := makeImageMedia(m.inline); err == nil {
+							return res, nil
+						}
+					}
+					if m.path != "" {
+						if res, err := readLocalImageFile(m.path); err == nil {
+							return res, nil
+						}
+					}
+					if len(m.thumbnail) > 0 {
+						return makeImageMedia(m.thumbnail)
+					}
+					return Media{}, ErrMediaNotFound
+				}
+				cur++
+			}
+		}
+		return Media{}, ErrMediaNotFound
+	}
+
+	cur := 0
+	for _, f := range outer {
+		if f.num != 140 || f.wireType != wireBytes {
+			continue
+		}
+		inner, err := decodeProto(f.bytes)
+		if err != nil {
+			continue
+		}
+		for _, sf := range inner {
+			if sf.num != 2 || sf.wireType != wireBytes {
+				continue
+			}
+			outFields, err := decodeProto(sf.bytes)
+			if err != nil {
+				continue
+			}
+			for _, of := range outFields {
+				if of.num != 4 || of.wireType != wireBytes {
+					continue
+				}
+				data, _, ok := decodeAgyToolMedia(of.bytes)
+				if !ok {
+					continue
+				}
+				if cur == targetIdx {
+					return makeImageMedia(data)
+				}
+				cur++
+			}
+		}
+	}
+	return Media{}, ErrMediaNotFound
 }
 
 func parseAgyToolCallMsg(buf []byte, maxInput int) (id, name, args string) {

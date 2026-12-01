@@ -277,7 +277,7 @@ type blockRef struct {
 
 // attachToolResult pairs a tool result onto a previously emitted tool_call
 // block by callID. Returns true when paired.
-func attachToolResult(msgs []Message, index map[string]blockRef, callID, output string, isError bool, maxBytes int) bool {
+func attachToolResult(msgs []Message, index map[string]blockRef, callID, output string, images []ImageRef, isError bool, maxBytes int) bool {
 	if callID == "" {
 		return false
 	}
@@ -289,6 +289,9 @@ func attachToolResult(msgs []Message, index map[string]blockRef, callID, output 
 	blk := &msgs[ref.msgIdx].Blocks[ref.blockIdx]
 	blk.ToolOutput = out
 	blk.OutputTruncated = truncated
+	if len(images) > 0 {
+		blk.ToolImages = append(blk.ToolImages, images...)
+	}
 	if isError {
 		blk.IsError = true
 	}

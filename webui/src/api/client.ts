@@ -93,6 +93,11 @@ export const api = {
       signal,
     ),
 
+  sessionMediaUrl: (harness: string, sessionId: string, mediaId: string): string => {
+    const q = new URLSearchParams({ harness, session_id: sessionId, media_id: mediaId })
+    return `/api/sessions/media?${q.toString()}`
+  },
+
   pricing: (params: URLSearchParams, signal?: AbortSignal) =>
     getJSON<PricingResponse>('/api/pricing', params, {}, signal).catch(
       () => ({ available: false }) as PricingResponse,

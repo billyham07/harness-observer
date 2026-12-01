@@ -1,11 +1,17 @@
 package transcript
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -195,4 +201,179 @@ func encodeBytesField(num uint64, val []byte) []byte {
 	buf = binary.AppendUvarint(buf, uint64(len(val)))
 	buf = append(buf, val...)
 	return buf
+}
+
+// Minimal valid 1x1 PNG & JPEG magic fixtures for media parsing tests.
+var (
+	samplePNGBytes  = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+	sampleJPEGBytes = []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01}
+)
+
+func TestReadMediaAcrossHarnesses(t *testing.T) {
+	dir := t.TempDir()
+	pngB64 := base64.StdEncoding.EncodeToString(samplePNGBytes)
+	jpgB64 := base64.StdEncoding.EncodeToString(sampleJPEGBytes)
+
+	// 1. Claude: user image block + tool_result nested image block.
+	claudePath := filepath.Join(dir, "claude-img.jsonl")
+	claudeBody := "" +
+		fmt.Sprintf(`{"type":"user","uuid":"u1","timestamp":"2026-11-30T10:00:00Z","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}},{"type":"text","text":"Check this"}]}}`, pngB64) + "\n" +
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-11-30T10:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"screenshot","input":{}}]}}` + "\n" +
+		fmt.Sprintf(`{"type":"user","uuid":"u2","timestamp":"2026-11-30T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":%q}}]}]}}`, jpgB64) + "\n"
+	if err := os.WriteFile(claudePath, []byte(claudeBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctr, err := Read(context.Background(), "claude-code", "s-img", "", claudePath, Options{})
+	if err != nil || len(ctr.Messages) != 2 {
+		t.Fatalf("claude read failed: err=%v tr=%+v", err, ctr)
+	}
+	if ctr.Messages[0].Blocks[0].Type != "image" || ctr.Messages[0].Blocks[0].Image == nil {
+		t.Fatalf("expected claude user image block: %+v", ctr.Messages[0].Blocks)
+	}
+	userImgID := ctr.Messages[0].Blocks[0].Image.ID
+	m, err := ReadMedia(context.Background(), "claude-code", "s-img", claudePath, userImgID)
+	if err != nil || m.MimeType != "image/png" || !bytes.Equal(m.Data, samplePNGBytes) {
+		t.Fatalf("claude user ReadMedia mismatch: err=%v mime=%q", err, m.MimeType)
+	}
+	toolImgs := ctr.Messages[1].Blocks[0].ToolImages
+	if len(toolImgs) != 1 {
+		t.Fatalf("expected 1 claude tool image, got %+v", ctr.Messages[1].Blocks[0])
+	}
+	m, err = ReadMedia(context.Background(), "claude-code", "s-img", claudePath, toolImgs[0].ID)
+	if err != nil || m.MimeType != "image/jpeg" || !bytes.Equal(m.Data, sampleJPEGBytes) {
+		t.Fatalf("claude tool ReadMedia mismatch: err=%v mime=%q", err, m.MimeType)
+	}
+
+	// 2. Codex: user input_image + custom_tool_call_output array with input_image (must not dump base64 into ToolOutput).
+	codexPath := filepath.Join(dir, "codex-img.jsonl")
+	codexBody := "" +
+		fmt.Sprintf(`{"type":"response_item","timestamp":"2026-11-30T10:00:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,%s"}]}}`, pngB64) + "\n" +
+		`{"type":"response_item","timestamp":"2026-11-30T10:00:01Z","payload":{"type":"custom_tool_call","call_id":"c1","name":"view_image","input":"{}"}}` + "\n" +
+		fmt.Sprintf(`{"type":"response_item","timestamp":"2026-11-30T10:00:02Z","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Loaded frame"},{"type":"input_image","image_url":"data:image/jpeg;base64,%s","detail":"high"}]}}`, jpgB64) + "\n"
+	if err := os.WriteFile(codexPath, []byte(codexBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	xtr, err := Read(context.Background(), "codex-cli", "c-img", "", codexPath, Options{})
+	if err != nil || len(xtr.Messages) != 2 {
+		t.Fatalf("codex read failed: err=%v tr=%+v", err, xtr)
+	}
+	if xtr.Messages[0].Blocks[0].Type != "image" || xtr.Messages[0].Blocks[0].Image == nil {
+		t.Fatalf("expected codex user image block: %+v", xtr.Messages[0].Blocks)
+	}
+	if strings.Contains(xtr.Messages[1].Blocks[0].ToolOutput, "data:image") || xtr.Messages[1].Blocks[0].ToolOutput != "Loaded frame" {
+		t.Fatalf("expected clean codex tool output without raw base64, got %q", xtr.Messages[1].Blocks[0].ToolOutput)
+	}
+	if len(xtr.Messages[1].Blocks[0].ToolImages) != 1 {
+		t.Fatalf("expected 1 codex tool image, got %+v", xtr.Messages[1].Blocks[0])
+	}
+	m, err = ReadMedia(context.Background(), "codex-cli", "c-img", codexPath, xtr.Messages[1].Blocks[0].ToolImages[0].ID)
+	if err != nil || m.MimeType != "image/jpeg" || !bytes.Equal(m.Data, sampleJPEGBytes) {
+		t.Fatalf("codex ReadMedia mismatch: err=%v mime=%q", err, m.MimeType)
+	}
+
+	// 3. Pi/OMP: blob:sha256 reference in user message + inline base64 in toolResult.
+	ompRoot := filepath.Join(dir, "omp-agent")
+	blobDir := filepath.Join(ompRoot, "blobs")
+	sessDir := filepath.Join(ompRoot, "sessions", "proj")
+	if err := os.MkdirAll(blobDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(samplePNGBytes)
+	hashHex := hex.EncodeToString(sum[:])
+	if err := os.WriteFile(filepath.Join(blobDir, hashHex), samplePNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	piPath := filepath.Join(sessDir, "s1.jsonl")
+	piBody := "" +
+		fmt.Sprintf(`{"type":"message","id":"e1","timestamp":"2026-11-30T10:00:00Z","message":{"role":"user","content":[{"type":"image","data":"blob:sha256:%s","mimeType":"image/png"}]}}`, hashHex) + "\n" +
+		`{"type":"message","id":"e2","timestamp":"2026-11-30T10:00:01Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"read","arguments":{}}]}}` + "\n" +
+		fmt.Sprintf(`{"type":"message","id":"e3","timestamp":"2026-11-30T10:00:02Z","message":{"role":"toolResult","toolCallId":"tc1","toolName":"read","content":[{"type":"text","text":"Read image"},{"type":"image","data":%q,"mimeType":"image/jpeg"}]}}`, jpgB64) + "\n"
+	if err := os.WriteFile(piPath, []byte(piBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ptr, err := Read(context.Background(), "omp", "p-img", "", piPath, Options{})
+	if err != nil || len(ptr.Messages) != 2 {
+		t.Fatalf("pi read failed: err=%v tr=%+v", err, ptr)
+	}
+	m, err = ReadMedia(context.Background(), "omp", "p-img", piPath, ptr.Messages[0].Blocks[0].Image.ID)
+	if err != nil || m.MimeType != "image/png" || !bytes.Equal(m.Data, samplePNGBytes) {
+		t.Fatalf("omp blob ReadMedia mismatch: err=%v mime=%q", err, m.MimeType)
+	}
+	m, err = ReadMedia(context.Background(), "omp", "p-img", piPath, ptr.Messages[1].Blocks[0].ToolImages[0].ID)
+	if err != nil || m.MimeType != "image/jpeg" || !bytes.Equal(m.Data, sampleJPEGBytes) {
+		t.Fatalf("omp inline ReadMedia mismatch: err=%v mime=%q", err, m.MimeType)
+	}
+
+	// 4. Antigravity: user f19.f9 (f5 disk full-res + f6 fallback when f5 missing) and tool f140.f2.f4.
+	agyPath := filepath.Join(dir, "agy-img.db")
+	agyDB, err := sql.Open("sqlite", agyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = agyDB.Exec(`
+		CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, error_details BLOB, step_payload BLOB);
+		CREATE TABLE gen_metadata (idx INTEGER, data BLOB);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskImg := filepath.Join(dir, "uploaded.png")
+	if err := os.WriteFile(diskImg, samplePNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// User media 0: f5 points to diskImg (PNG), f6 has JPEG thumbnail -> must prefer f5 full-res PNG!
+	media0 := append(append(append(
+		encodeBytesField(1, []byte("image/png")),
+		encodeBytesField(4, []byte("screen.png"))...),
+		encodeBytesField(5, []byte(diskImg))...),
+		encodeBytesField(6, sampleJPEGBytes)...)
+	// User media 1: f5 missing, f6 has JPEG thumbnail (even though f1 claims image/png) -> sniffs JPEG!
+	media1 := append(append(
+		encodeBytesField(1, []byte("image/png")),
+		encodeBytesField(5, []byte(filepath.Join(dir, "deleted.png")))...),
+		encodeBytesField(6, sampleJPEGBytes)...)
+	uInner := append(append(encodeBytesField(2, []byte("Look at both")), encodeBytesField(9, media0)...), encodeBytesField(9, media1)...)
+	uPayload := encodeBytesField(19, uInner)
+
+	tcMsg := append(append(encodeBytesField(1, []byte("call_img")), encodeBytesField(2, []byte("read_file"))...), encodeBytesField(3, []byte(`{"Path":"x.png"}`))...)
+	pPayload := encodeBytesField(20, encodeBytesField(7, tcMsg))
+	toolMedia := append(encodeBytesField(1, []byte("image/png")), encodeBytesField(2, samplePNGBytes)...)
+	tOutInner := append(encodeBytesField(1, []byte("Showing binary file")), encodeBytesField(4, toolMedia)...)
+	tPayload := append(encodeBytesField(5, encodeBytesField(4, tcMsg)), encodeBytesField(140, encodeBytesField(2, tOutInner))...)
+
+	_, _ = agyDB.Exec(`INSERT INTO steps VALUES (0, 14, 0, NULL, NULL, ?)`, uPayload)
+	_, _ = agyDB.Exec(`INSERT INTO steps VALUES (1, 15, 0, NULL, NULL, ?)`, pPayload)
+	_, _ = agyDB.Exec(`INSERT INTO steps VALUES (2, 132, 0, NULL, NULL, ?)`, tPayload)
+	agyDB.Close()
+
+	atr, err := Read(context.Background(), "antigravity", "agy-img", "", agyPath, Options{})
+	if err != nil || len(atr.Messages) != 2 || len(atr.Messages[0].Blocks) != 3 {
+		t.Fatalf("antigravity read failed: err=%v tr=%+v", err, atr)
+	}
+	m0, err := ReadMedia(context.Background(), "antigravity", "agy-img", agyPath, atr.Messages[0].Blocks[1].Image.ID)
+	if err != nil || m0.MimeType != "image/png" || !bytes.Equal(m0.Data, samplePNGBytes) {
+		t.Fatalf("antigravity disk full-res ReadMedia failed: err=%v mime=%q", err, m0.MimeType)
+	}
+	m1, err := ReadMedia(context.Background(), "antigravity", "agy-img", agyPath, atr.Messages[0].Blocks[2].Image.ID)
+	if err != nil || m1.MimeType != "image/jpeg" || !bytes.Equal(m1.Data, sampleJPEGBytes) {
+		t.Fatalf("antigravity fallback thumbnail ReadMedia failed: err=%v mime=%q", err, m1.MimeType)
+	}
+	if len(atr.Messages[1].Blocks[0].ToolImages) != 1 {
+		t.Fatalf("expected 1 antigravity tool image, got %+v", atr.Messages[1].Blocks[0])
+	}
+	mt, err := ReadMedia(context.Background(), "antigravity", "agy-img", agyPath, atr.Messages[1].Blocks[0].ToolImages[0].ID)
+	if err != nil || mt.MimeType != "image/png" || !bytes.Equal(mt.Data, samplePNGBytes) {
+		t.Fatalf("antigravity tool ReadMedia failed: err=%v mime=%q", err, mt.MimeType)
+	}
+
+	// 5. Security: non-image payload (e.g. text/SVG) must be rejected by makeImageMedia / ReadMedia.
+	if _, err := decodeBase64Image(base64.StdEncoding.EncodeToString([]byte("<svg><script>alert(1)</script></svg>"))); err == nil {
+		t.Fatalf("expected SVG payload to be rejected")
+	}
+	if _, err := readOMPBlobImage(piPath, "blob:sha256:../secret"); err == nil {
+		t.Fatalf("expected invalid blob hash to be rejected")
+	}
 }

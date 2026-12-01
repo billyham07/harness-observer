@@ -20,4 +20,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('click')
     expect(html).toContain('href="https://example.com"')
   })
+
+  it('renders safe inline data:image URIs while keeping external or svg images escaped', () => {
+    const html = renderMarkdown(
+      '![ok](data:image/png;base64,iVBORw0KGgo=) ![ext](https://example.com/a.png) ![bad](data:image/svg+xml;base64,PHN2Zz4=)',
+    )
+    expect(html).toContain('<img class="md-inline-img" src="data:image/png;base64,iVBORw0KGgo=" alt="ok"')
+    expect(html).not.toContain('src="https://example.com/a.png"')
+    expect(html).not.toContain('image/svg+xml')
+  })
 })

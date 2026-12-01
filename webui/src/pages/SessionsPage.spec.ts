@@ -91,7 +91,10 @@ const sampleTranscript: SessionTranscript = {
     {
       id: 'step-0',
       role: 'user',
-      blocks: [{ type: 'text', text: 'Check quota usage' }],
+      blocks: [
+        { type: 'text', text: 'Check quota usage' },
+        { type: 'image', image: { id: 'step-0-u-0', mime_type: 'image/png', alt: 'quota.png' } },
+      ],
     },
     {
       id: 'step-1',
@@ -105,6 +108,7 @@ const sampleTranscript: SessionTranscript = {
           tool_name: 'read_file',
           tool_input: '{"path":"AGENTS.md"}',
           tool_output: '# AGENTS',
+          tool_images: [{ id: 'step-2-t-0', mime_type: 'image/png', alt: 'capture.png' }],
         },
         { type: 'text', text: 'Quota looks normal.' },
       ],
@@ -196,6 +200,27 @@ describe('sessions page', () => {
     expect(text).toContain('Check quota usage')
     expect(text).toContain('Quota looks normal.')
     expect(text).toContain('read_file')
+    expect(text).toContain('1 img')
+
+    // User image renders via the read-only /api/sessions/media endpoint and opens lightbox on click.
+    const userImg = wrapper.find('.img-standalone img.img-thumb')
+    expect(userImg.exists()).toBe(true)
+    expect(userImg.attributes('src')).toContain('/api/sessions/media?')
+    expect(userImg.attributes('src')).toContain('media_id=step-0-u-0')
+
+    await wrapper.find('.img-standalone .img-thumb-btn').trigger('click')
+    await flushPromises()
+    const lightbox = document.body.querySelector('.lightbox-backdrop img.lightbox-img')
+    expect(lightbox).toBeTruthy()
+    expect(lightbox?.getAttribute('src')).toContain('media_id=step-0-u-0')
+
+    // Expanding the tool call exposes its returned image thumbnail too.
+    await wrapper.find('.tool-box .fold-head').trigger('click')
+    await flushPromises()
+    const toolImg = wrapper.find('.tool-box .media-grid img.img-thumb')
+    expect(toolImg.exists()).toBe(true)
+    expect(toolImg.attributes('src')).toContain('media_id=step-2-t-0')
+
     wrapper.unmount()
   })
 

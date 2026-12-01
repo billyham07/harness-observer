@@ -1,8 +1,11 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,5 +85,80 @@ func TestSessionTranscriptEndpoint(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &missing)
 	if missing.Available {
 		t.Fatalf("expected unavailable for missing session")
+	}
+}
+
+func TestSessionMediaEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "media.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+	srcPath := filepath.Join(dir, "claude-media.jsonl")
+	body := fmt.Sprintf(
+		`{"type":"user","uuid":"u1","timestamp":"2026-11-30T10:00:00Z","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}}]}}`+"\n",
+		base64.StdEncoding.EncodeToString(pngBytes),
+	)
+	if err := os.WriteFile(srcPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	turns := []model.Turn{{
+		Timestamp:  time.Date(2026, 11, 30, 10, 0, 1, 0, time.UTC),
+		Harness:    "claude-code",
+		Model:      "claude-sonnet-4",
+		SessionID:  "sess-img",
+		RecordID:   "claude:img1",
+		EventKind:  "assistant",
+		SourceFile: srcPath,
+		SourceLine: 1,
+		Usage:      model.NewSplitUsage(10, 5, 0, 0, 0, nil, model.UsageObserved),
+	}}
+	if _, err := db.InsertTurns(context.Background(), turns); err != nil {
+		t.Fatal(err)
+	}
+	h := Server{DB: db}.Handler()
+
+	// Missing query params -> 400
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sessions/media?harness=claude-code", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+
+	// Fetch transcript to get the media ID, then stream via /api/sessions/media.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sessions/transcript?harness=claude-code&session_id=sess-img", nil))
+	var tr transcript.Transcript
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Messages) != 1 || len(tr.Messages[0].Blocks) != 1 || tr.Messages[0].Blocks[0].Image == nil {
+		t.Fatalf("expected image block in transcript: %+v", tr)
+	}
+	mediaID := tr.Messages[0].Blocks[0].Image.ID
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sessions/media?harness=claude-code&session_id=sess-img&media_id="+mediaID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("expected image/png, got %q", ct)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected nosniff header")
+	}
+	if !bytes.Equal(rec.Body.Bytes(), pngBytes) {
+		t.Fatalf("returned bytes mismatch")
+	}
+
+	// Unknown media_id -> 404
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sessions/media?harness=claude-code&session_id=sess-img&media_id=L99-0", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec.Code)
 	}
 }

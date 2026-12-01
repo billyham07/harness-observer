@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -33,17 +34,28 @@ type ocMessage struct {
 	} `json:"time"`
 }
 
+type ocAttachment struct {
+	Type     string `json:"type"`
+	Mime     string `json:"mime"`
+	Filename string `json:"filename"`
+	URL      string `json:"url"`
+}
+
 type ocPart struct {
-	ID     string `json:"id"`
-	Type   string `json:"type"`
-	Text   string `json:"text"`
-	Tool   string `json:"tool"`
-	CallID string `json:"callID"`
-	State  *struct {
-		Status string          `json:"status"`
-		Input  json.RawMessage `json:"input"`
-		Output json.RawMessage `json:"output"`
-		Error  string          `json:"error"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Mime     string `json:"mime"`
+	Filename string `json:"filename"`
+	URL      string `json:"url"`
+	Tool     string `json:"tool"`
+	CallID   string `json:"callID"`
+	State    *struct {
+		Status      string          `json:"status"`
+		Input       json.RawMessage `json:"input"`
+		Output      json.RawMessage `json:"output"`
+		Error       string          `json:"error"`
+		Attachments []ocAttachment  `json:"attachments"`
 	} `json:"state"`
 }
 
@@ -251,6 +263,15 @@ func buildOpenCodeMessage(m ocMessage, createdFallback int64, parts []ocPart, op
 				clipped, _ := truncateUTF8(p.Text, opts.MaxTextBlock)
 				out.Blocks = append(out.Blocks, Block{Type: "thinking", Text: clipped})
 			}
+		case "file":
+			if mime, ok := openCodeImageMeta(p.Mime, p.URL); ok && p.ID != "" {
+				ref := ImageRef{
+					ID:       formatOpenCodeMediaID(p.ID, 0),
+					MimeType: mime,
+					Alt:      strings.TrimSpace(p.Filename),
+				}
+				out.Blocks = append(out.Blocks, Block{Type: "image", Image: &ref})
+			}
 		case "tool", "tool-call", "tool_call":
 			blk := Block{
 				Type:       "tool_call",
@@ -268,6 +289,19 @@ func buildOpenCodeMessage(m ocMessage, createdFallback int64, parts []ocPart, op
 				clipped, trunc := truncateUTF8(rawOut, opts.MaxToolOutput)
 				blk.ToolOutput = clipped
 				blk.OutputTruncated = trunc
+				if p.ID != "" {
+					attIdx := 0
+					for _, att := range p.State.Attachments {
+						if mime, ok := openCodeImageMeta(att.Mime, att.URL); ok {
+							blk.ToolImages = append(blk.ToolImages, ImageRef{
+								ID:       formatOpenCodeMediaID(p.ID, attIdx),
+								MimeType: mime,
+								Alt:      strings.TrimSpace(att.Filename),
+							})
+							attIdx++
+						}
+					}
+				}
 			}
 			out.Blocks = append(out.Blocks, blk)
 		}
@@ -276,6 +310,129 @@ func buildOpenCodeMessage(m ocMessage, createdFallback int64, parts []ocPart, op
 		return nil
 	}
 	return out
+}
+
+func formatOpenCodeMediaID(partID string, idx int) string {
+	return fmt.Sprintf("part-%s-%d", partID, idx)
+}
+
+func parseOpenCodeMediaID(id string) (partID string, idx int, ok bool) {
+	if !strings.HasPrefix(id, "part-") {
+		return "", 0, false
+	}
+	rest := strings.TrimPrefix(id, "part-")
+	sep := strings.LastIndexByte(rest, '-')
+	if sep <= 0 || sep >= len(rest)-1 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(rest[sep+1:])
+	if err != nil || n < 0 {
+		return "", 0, false
+	}
+	return rest[:sep], n, true
+}
+
+func openCodeImageMeta(mime, rawURL string) (string, bool) {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return "", false
+	}
+	m := strings.ToLower(strings.TrimSpace(mime))
+	if strings.HasPrefix(strings.ToLower(u), "data:image/") {
+		if m == "" {
+			m = parseDataURLMIME(u)
+		}
+		return m, true
+	}
+	if strings.HasPrefix(m, "image/") && strings.HasPrefix(strings.ToLower(u), "file://") {
+		return m, true
+	}
+	return "", false
+}
+
+func resolveOpenCodePartMedia(p ocPart, targetIdx int) (Media, error) {
+	if p.Type == "file" {
+		if targetIdx != 0 {
+			return Media{}, ErrMediaNotFound
+		}
+		if _, ok := openCodeImageMeta(p.Mime, p.URL); !ok {
+			return Media{}, ErrMediaNotFound
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(p.URL)), "data:") {
+			return decodeDataURLImage(p.URL)
+		}
+		return readLocalImageFile(p.URL)
+	}
+	if p.State != nil {
+		cur := 0
+		for _, att := range p.State.Attachments {
+			if _, ok := openCodeImageMeta(att.Mime, att.URL); !ok {
+				continue
+			}
+			if cur == targetIdx {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(att.URL)), "data:") {
+					return decodeDataURLImage(att.URL)
+				}
+				return readLocalImageFile(att.URL)
+			}
+			cur++
+		}
+	}
+	return Media{}, ErrMediaNotFound
+}
+
+func readOpenCodeSQLiteMedia(ctx context.Context, dbPath, sessionID, mediaID string) (Media, error) {
+	partID, idx, ok := parseOpenCodeMediaID(mediaID)
+	if !ok {
+		return Media{}, ErrMediaNotFound
+	}
+	db, err := openSQLiteReadOnly(dbPath)
+	if err != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	defer db.Close()
+
+	var pdata []byte
+	err = db.QueryRowContext(ctx, `SELECT data FROM part WHERE id = ? AND session_id = ? LIMIT 1`, partID, sessionID).Scan(&pdata)
+	if err != nil {
+		err = db.QueryRowContext(ctx, `SELECT data FROM part WHERE id = ? LIMIT 1`, partID).Scan(&pdata)
+		if err != nil {
+			return Media{}, ErrMediaNotFound
+		}
+	}
+	var p ocPart
+	if json.Unmarshal(pdata, &p) != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	return resolveOpenCodePartMedia(p, idx)
+}
+
+func readOpenCodeJSONMedia(ctx context.Context, sampleMsgPath, mediaID string) (Media, error) {
+	partID, idx, ok := parseOpenCodeMediaID(mediaID)
+	if !ok {
+		return Media{}, ErrMediaNotFound
+	}
+	msgDir := filepath.Dir(sampleMsgPath)
+	partRoot := filepath.Join(filepath.Dir(filepath.Dir(msgDir)), "part")
+	entries, err := os.ReadDir(msgDir)
+	if err != nil {
+		return Media{}, ErrMediaNotFound
+	}
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			return Media{}, ctx.Err()
+		}
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+			continue
+		}
+		msgID := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+		for _, p := range readOpenCodePartDir(filepath.Join(partRoot, msgID)) {
+			if p.ID == partID {
+				return resolveOpenCodePartMedia(p, idx)
+			}
+		}
+	}
+	return Media{}, ErrMediaNotFound
 }
 
 func openSQLiteReadOnly(path string) (*sql.DB, error) {

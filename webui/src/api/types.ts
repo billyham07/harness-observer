@@ -221,13 +221,21 @@ export interface TranscriptUsage {
   reasoning_tokens: number
 }
 
+export interface TranscriptImage {
+  id: string
+  mime_type?: string
+  alt?: string
+}
+
 export interface TranscriptBlock {
-  type: 'text' | 'thinking' | 'tool_call'
+  type: 'text' | 'thinking' | 'tool_call' | 'image'
   text?: string
   tool_call_id?: string
   tool_name?: string
   tool_input?: string
   tool_output?: string
+  tool_images?: TranscriptImage[]
+  image?: TranscriptImage
   is_error?: boolean
   output_truncated?: boolean
 }
