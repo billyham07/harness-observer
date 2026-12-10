@@ -200,8 +200,14 @@ export interface SessionRow {
   pricing_coverage_ratio?: number | null
 }
 
+export interface SessionHarnessCount {
+  harness: string
+  sessions: number
+}
+
 export interface SessionPage {
   rows: SessionRow[]
+  harness_counts?: SessionHarnessCount[]
   page: number
   page_size: number
   total: number

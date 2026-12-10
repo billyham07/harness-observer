@@ -8,8 +8,10 @@ import { resumeCommand } from '@/lib/resume'
 import {
   installQueryState,
   resetFilters,
+  setSelection,
   setSessionsPage,
   setSessionsSearch,
+  state,
 } from '@/composables/useQueryState'
 import SessionsPage from './SessionsPage.vue'
 
@@ -57,6 +59,10 @@ const page: SessionPage = {
       project: 'root',
       git_branch: null,
     }),
+  ],
+  harness_counts: [
+    { harness: 'antigravity-cli', sessions: 1 },
+    { harness: 'pi', sessions: 1 },
   ],
   page: 1,
   page_size: 50,
@@ -272,6 +278,115 @@ describe('sessions page', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/logs')
     expect(router.currentRoute.value.query.session).toBe('01a22a26-e9b6-7777-807c-7f47b16eb442')
+    wrapper.unmount()
+  })
+
+  it('syncs sidebar harness pills with full server counts, selection, and pagination', async () => {
+    const multiPageCounts = [
+      { harness: 'antigravity', sessions: 230 },
+      { harness: 'pi', sessions: 30 },
+      { harness: 'claude-desktop', sessions: 8 },
+    ]
+    const allPage: SessionPage = {
+      rows: [
+        sessionRow({ harness: 'antigravity', session_id: 'ag-1' }),
+        sessionRow({ harness: 'pi', session_id: 'pi-1', cwd: 'C:\\Users\\root', project: 'root' }),
+      ],
+      harness_counts: multiPageCounts,
+      page: 1,
+      page_size: 50,
+      total: 268,
+      pages: 6,
+      has_more: true,
+      sort: 'recent',
+      order: 'desc',
+      pricing_available: true,
+    }
+    const claudePage: SessionPage = {
+      rows: [
+        sessionRow({
+          harness: 'claude-desktop',
+          session_id: 'cd-1',
+          session_title: 'Inspect k8s cluster',
+          cwd: 'C:\\Users\\root\\Documents\\ai_k8s',
+          project: 'ai_k8s',
+        }),
+      ],
+      harness_counts: multiPageCounts,
+      page: 1,
+      page_size: 50,
+      total: 8,
+      pages: 1,
+      has_more: false,
+      sort: 'recent',
+      order: 'desc',
+      pricing_available: true,
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        requests.push(url)
+        if (url.startsWith('/api/sessions/transcript')) return jsonResponse(sampleTranscript)
+        if (url.startsWith('/api/sessions')) {
+          return jsonResponse(url.includes('sel=claude-desktop') ? claudePage : allPage)
+        }
+        if (url.startsWith('/api/logs')) return jsonResponse(emptyTurns)
+        if (url.startsWith('/api/hierarchy')) return jsonResponse({ levels: [], nodes: [] })
+        if (url.startsWith('/api/facets')) return jsonResponse({ facets: [] })
+        return jsonResponse({})
+      }),
+    )
+
+    const { wrapper, router } = await mountSessions()
+
+    // Full server-side counts appear on the pills (268 total, including harnesses not on page 1).
+    const pills = wrapper.findAll('.h-pill')
+    expect(pills.map((p) => p.text().replace(/\s+/g, ' ').trim())).toEqual([
+      'All harnesses 268',
+      'antigravity 230',
+      'pi 30',
+      'claude-desktop 8',
+    ])
+    expect(wrapper.find('.sidebar-summary').text()).toContain('2 workspaces on page')
+    expect(wrapper.find('.sidebar-summary').text()).toContain('268 sessions · 1/6')
+    expect(wrapper.find('.sidebar-foot').exists()).toBe(true)
+
+    // Move to page 2, then click claude-desktop pill: must query server with sel=claude-desktop&page=1.
+    setSessionsPage(2)
+    await flushPromises()
+    const claudePill = wrapper.findAll('.h-pill').find((p) => p.text().includes('claude-desktop'))
+    await claudePill!.trigger('click')
+    await flushPromises()
+
+    const latestReq = sessionsRequests()[sessionsRequests().length - 1]
+    expect(latestReq).toContain('sel=claude-desktop')
+    expect(latestReq).toContain('page=1')
+    expect(state.sel).toEqual(['claude-desktop'])
+    expect(router.currentRoute.value.query.sel).toBe('claude-desktop')
+
+    // Summary and pagination reflect the filtered server response (8 sessions on 1 page -> footer hidden).
+    expect(wrapper.find('.sidebar-summary').text()).toContain('1 workspaces')
+    expect(wrapper.find('.sidebar-summary').text()).toContain('8 sessions')
+    expect(wrapper.find('.sidebar-foot').exists()).toBe(false)
+    // Other harness pills stay visible so switching harnesses remains one click.
+    expect(wrapper.findAll('.h-pill')).toHaveLength(4)
+    expect(wrapper.findAll('.h-pill')[3].classes()).toContain('active')
+
+    // Partial selection from top hierarchy marks the harness pill as partial; clicking promotes to full harness.
+    setSelection(['antigravity|gemini-4-neon'])
+    await flushPromises()
+    expect(wrapper.findAll('.h-pill')[1].classes()).toContain('partial')
+    await wrapper.findAll('.h-pill')[1].trigger('click')
+    await flushPromises()
+    expect(state.sel).toEqual(['antigravity'])
+
+    // Clicking the active full harness pill toggles back to All harnesses.
+    await wrapper.findAll('.h-pill')[1].trigger('click')
+    await flushPromises()
+    expect(state.sel).toEqual([])
+    expect(wrapper.find('.sidebar-foot').exists()).toBe(true)
     wrapper.unmount()
   })
 })

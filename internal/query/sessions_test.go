@@ -102,12 +102,51 @@ func TestQuerySessionsAggregationSearchPagingAndCost(t *testing.T) {
 	if err != nil || byTok.Rows[0].SessionID != "ag-sess-2" {
 		t.Fatalf("sort by tokens failed: %v %+v", err, byTok.Rows)
 	}
-	// Correlated hierarchy filter still applies cleanly.
+	// Correlated hierarchy filter still applies cleanly, while HarnessCounts
+	// preserves full counts across all harnesses under the rest of the filter.
 	effort := "high"
 	hier, err := QuerySessions(context.Background(), db.SQL(), SessionQuery{
 		Filter: Filter{Selection: []Tuple{{Harness: "pi", Effort: &effort}}},
 	}, nil)
 	if err != nil || hier.Total != 1 || hier.Rows[0].SessionID != "pi-sess-1" {
 		t.Fatalf("hierarchy filter on sessions failed: err=%v total=%d", err, hier.Total)
+	}
+	if len(hier.HarnessCounts) != 3 {
+		t.Fatalf("expected all 3 harnesses in HarnessCounts under selection, got %+v", hier.HarnessCounts)
+	}
+
+	// Pagination returns 1 row per page, yet HarnessCounts spans all pages.
+	paged, err := QuerySessions(context.Background(), db.SQL(), SessionQuery{Page: 1, PageSize: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paged.Total != 3 || paged.Pages != 3 || len(paged.Rows) != 1 {
+		t.Fatalf("unexpected paginated sessions: total=%d pages=%d rows=%d", paged.Total, paged.Pages, len(paged.Rows))
+	}
+	if len(paged.HarnessCounts) != 3 {
+		t.Fatalf("expected HarnessCounts across all pages, got %+v", paged.HarnessCounts)
+	}
+	var sum int64
+	for _, hc := range paged.HarnessCounts {
+		sum += hc.Sessions
+	}
+	if sum != paged.Total {
+		t.Fatalf("HarnessCounts sum=%d != total=%d (%+v)", sum, paged.Total, paged.HarnessCounts)
+	}
+
+	// TitledOnly + Selection narrows HarnessCounts by TitledOnly (2 harnesses)
+	// while still ignoring Selection even when the selected harness has 0 rows.
+	stale, err := QuerySessions(context.Background(), db.SQL(), SessionQuery{
+		TitledOnly: true,
+		Filter:     Filter{Selection: []Tuple{{Harness: "codex-cli"}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale.Total != 0 || stale.Empty == nil {
+		t.Fatalf("expected 0 titled codex-cli sessions, got total=%d empty=%+v", stale.Total, stale.Empty)
+	}
+	if len(stale.HarnessCounts) != 2 {
+		t.Fatalf("expected 2 titled harnesses in HarnessCounts despite 0-row selection, got %+v", stale.HarnessCounts)
 	}
 }

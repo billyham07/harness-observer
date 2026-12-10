@@ -287,6 +287,8 @@ export function setRange(from: string, to: string, preset: string) {
   state.from = from
   state.to = to
   state.preset = preset
+  state.logsPage = 1
+  state.sessionsPage = 1
   commit()
 }
 
@@ -297,11 +299,15 @@ export function setBucket(bucket: '' | BucketName) {
 
 export function setSelection(sel: string[]) {
   state.sel = sel
+  state.logsPage = 1
+  state.sessionsPage = 1
   commit()
 }
 
 export function setFacet(dim: FacetDim, values: string[]) {
   state.facets[dim] = values
+  state.logsPage = 1
+  state.sessionsPage = 1
   commit()
 }
 

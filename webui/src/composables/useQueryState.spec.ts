@@ -18,6 +18,7 @@ import {
   setLogsSession,
   setRange,
   setSelection,
+  setSessionsPage,
   state,
 } from './useQueryState'
 import { presetRange } from '@/lib/time'
@@ -29,6 +30,7 @@ async function boot(path: string): Promise<Router> {
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: Blank },
+      { path: '/sessions', component: Blank },
       { path: '/logs', component: Blank },
     ],
   })
@@ -213,5 +215,25 @@ describe('URL state', () => {
 
     setRange('', '', 'all')
     expect(queryObject().preset).toBe('all')
+  })
+
+  it('resets pagination to page 1 when filters or time range change', async () => {
+    await boot('/sessions?page=4')
+    expect(state.sessionsPage).toBe(4)
+
+    setSelection(['claude-desktop'])
+    expect(state.sessionsPage).toBe(1)
+
+    setSessionsPage(3)
+    setLogsPage(5)
+    setFacet('client', ['desktop'])
+    expect(state.sessionsPage).toBe(1)
+    expect(state.logsPage).toBe(1)
+
+    setSessionsPage(2)
+    setLogsPage(3)
+    setRange('', '', 'all')
+    expect(state.sessionsPage).toBe(1)
+    expect(state.logsPage).toBe(1)
   })
 })

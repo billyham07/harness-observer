@@ -3,6 +3,13 @@ import type { HierarchyNode, StaleSelection } from '@/api/types'
 export type Selection = '' | 'partial' | 'full'
 
 /**
+ * escapeTupleSegment mirrors the server's wire form for one tuple level.
+ */
+export function escapeTupleSegment(v: string): string {
+  return v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')
+}
+
+/**
  * splitTuple mirrors the server's wire form: an unescaped "|" separates levels,
  * a present-but-empty level is the unknown value, an absent level means "any".
  */

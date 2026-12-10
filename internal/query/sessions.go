@@ -85,17 +85,23 @@ type SessionRow struct {
 	PricingCoverage   *float64  `json:"pricing_coverage_ratio,omitempty"`
 }
 
+type SessionHarnessCount struct {
+	Harness  string `json:"harness"`
+	Sessions int64  `json:"sessions"`
+}
+
 type SessionPage struct {
-	Rows             []SessionRow   `json:"rows"`
-	Page             int            `json:"page"`
-	PageSize         int            `json:"page_size"`
-	Total            int64          `json:"total"`
-	Pages            int64          `json:"pages"`
-	HasMore          bool           `json:"has_more"`
-	Sort             string         `json:"sort"`
-	Order            string         `json:"order"`
-	PricingAvailable bool           `json:"pricing_available"`
-	Empty            *LogEmptyState `json:"empty_state,omitempty"`
+	Rows             []SessionRow          `json:"rows"`
+	HarnessCounts    []SessionHarnessCount `json:"harness_counts"`
+	Page             int                   `json:"page"`
+	PageSize         int                   `json:"page_size"`
+	Total            int64                 `json:"total"`
+	Pages            int64                 `json:"pages"`
+	HasMore          bool                  `json:"has_more"`
+	Sort             string                `json:"sort"`
+	Order            string                `json:"order"`
+	PricingAvailable bool                  `json:"pricing_available"`
+	Empty            *LogEmptyState        `json:"empty_state,omitempty"`
 }
 
 func (q SessionQuery) normalize() (sortKey SessionSort, page, pageSize int, err error) {
@@ -137,6 +143,7 @@ func QuerySessions(ctx context.Context, db *sql.DB, q SessionQuery, pricer Price
 	}
 	out := SessionPage{
 		Rows:             []SessionRow{},
+		HarnessCounts:    []SessionHarnessCount{},
 		Page:             page,
 		PageSize:         pageSize,
 		Sort:             string(sortKey),
@@ -150,50 +157,7 @@ func QuerySessions(ctx context.Context, db *sql.DB, q SessionQuery, pricer Price
 	searchTerm := strings.TrimSpace(turnFilter.Search)
 	turnFilter.Search = ""
 	turnWhere, turnArgs := turnFilter.where()
-
-	cte := `WITH enriched AS (
-		SELECT * FROM (
-			SELECT
-				t.* EXCLUDE (session_title, cwd, project, git_branch, source_file),
-				COALESCE(s.session_title, t.session_title) AS session_title,
-				COALESCE(t.cwd, s.cwd) AS cwd,
-				COALESCE(t.project, s.project) AS project,
-				COALESCE(t.git_branch, s.git_branch) AS git_branch,
-				COALESCE(t.source_file, s.source_file) AS source_file
-			FROM agent_turns AS t
-			LEFT JOIN agent_sessions AS s ON s.harness = t.harness AND s.session_id = t.session_id
-		) AS agent_turns` + turnWhere + `
-	),
-	sessions AS (
-		SELECT
-			harness,
-			session_id,
-			arg_max(session_title, ts_unix) FILTER (WHERE session_title IS NOT NULL) AS session_title,
-			arg_max(client, ts_unix) FILTER (WHERE client IS NOT NULL) AS client,
-			arg_max(provider, ts_unix) FILTER (WHERE provider IS NOT NULL) AS provider,
-			arg_max(model, ts_unix) FILTER (WHERE model IS NOT NULL) AS model,
-			arg_max(reasoning_effort, ts_unix) FILTER (WHERE reasoning_effort IS NOT NULL) AS reasoning_effort,
-			arg_max(project, ts_unix) FILTER (WHERE project IS NOT NULL) AS project,
-			arg_max(cwd, ts_unix) FILTER (WHERE cwd IS NOT NULL) AS cwd,
-			arg_max(git_branch, ts_unix) FILTER (WHERE git_branch IS NOT NULL) AS git_branch,
-			arg_max(source_file, ts_unix) FILTER (WHERE source_file IS NOT NULL) AS source_file,
-			MIN(ts_unix) AS first_seen_unix,
-			MAX(ts_unix) AS last_seen_unix,
-			COUNT(*) AS turns,
-			COALESCE(SUM(input_tokens), 0) AS input_tokens,
-			COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-			COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
-			COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-			COALESCE(SUM(output_tokens), 0) AS output_tokens,
-			COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
-			COALESCE(SUM(prompt_tokens + output_tokens), 0) AS observed_tokens,
-			COALESCE(SUM(tool_calls), 0) AS tool_calls,
-			COALESCE(SUM(tool_errors), 0) AS tool_errors,
-			COUNT(cost_usd) AS reported_cost_rows,
-			COALESCE(SUM(cost_usd), 0) AS reported_cost_usd
-		FROM enriched
-		GROUP BY harness, session_id
-	)`
+	cte := sessionsCTE(turnWhere)
 
 	var postClauses []string
 	var postArgs []any
@@ -219,9 +183,33 @@ func QuerySessions(ctx context.Context, db *sql.DB, q SessionQuery, pricer Price
 	}
 
 	allArgs := append(append([]any{}, turnArgs...), postArgs...)
-	if err := db.QueryRowContext(ctx, cte+" SELECT COUNT(*) FROM sessions"+postWhere, allArgs...).Scan(&out.Total); err != nil {
-		return SessionPage{}, err
+
+	// Compute per-harness session counts across all matching pages, excluding
+	// the harness/hierarchy selection itself (matching BuildHierarchy/BuildFacets)
+	// so sidebar harness pills stay accurate and switchable across pages.
+	if len(turnFilter.Selection) == 0 && len(turnFilter.Harness) == 0 {
+		counts, total, err := querySessionHarnessCounts(ctx, db, cte, postWhere, allArgs)
+		if err != nil {
+			return SessionPage{}, err
+		}
+		out.HarnessCounts = counts
+		out.Total = total
+	} else {
+		if err := db.QueryRowContext(ctx, cte+" SELECT COUNT(*) FROM sessions"+postWhere, allArgs...).Scan(&out.Total); err != nil {
+			return SessionPage{}, err
+		}
+		optionsFilter := turnFilter
+		optionsFilter.Selection = nil
+		optionsFilter.Harness = nil
+		optWhere, optTurnArgs := optionsFilter.where()
+		optArgs := append(append([]any{}, optTurnArgs...), postArgs...)
+		counts, _, err := querySessionHarnessCounts(ctx, db, sessionsCTE(optWhere), postWhere, optArgs)
+		if err != nil {
+			return SessionPage{}, err
+		}
+		out.HarnessCounts = counts
 	}
+
 	if out.Total == 0 {
 		empty, emptyErr := emptyState(ctx, db, q.Filter)
 		if emptyErr != nil {
@@ -307,6 +295,79 @@ func QuerySessions(ctx context.Context, db *sql.DB, q SessionQuery, pricer Price
 		}
 	}
 	return out, nil
+}
+
+func sessionsCTE(turnWhere string) string {
+	return `WITH enriched AS (
+		SELECT * FROM (
+			SELECT
+				t.* EXCLUDE (session_title, cwd, project, git_branch, source_file),
+				COALESCE(s.session_title, t.session_title) AS session_title,
+				COALESCE(t.cwd, s.cwd) AS cwd,
+				COALESCE(t.project, s.project) AS project,
+				COALESCE(t.git_branch, s.git_branch) AS git_branch,
+				COALESCE(t.source_file, s.source_file) AS source_file
+			FROM agent_turns AS t
+			LEFT JOIN agent_sessions AS s ON s.harness = t.harness AND s.session_id = t.session_id
+		) AS agent_turns` + turnWhere + `
+	),
+	sessions AS (
+		SELECT
+			harness,
+			session_id,
+			arg_max(session_title, ts_unix) FILTER (WHERE session_title IS NOT NULL) AS session_title,
+			arg_max(client, ts_unix) FILTER (WHERE client IS NOT NULL) AS client,
+			arg_max(provider, ts_unix) FILTER (WHERE provider IS NOT NULL) AS provider,
+			arg_max(model, ts_unix) FILTER (WHERE model IS NOT NULL) AS model,
+			arg_max(reasoning_effort, ts_unix) FILTER (WHERE reasoning_effort IS NOT NULL) AS reasoning_effort,
+			arg_max(project, ts_unix) FILTER (WHERE project IS NOT NULL) AS project,
+			arg_max(cwd, ts_unix) FILTER (WHERE cwd IS NOT NULL) AS cwd,
+			arg_max(git_branch, ts_unix) FILTER (WHERE git_branch IS NOT NULL) AS git_branch,
+			arg_max(source_file, ts_unix) FILTER (WHERE source_file IS NOT NULL) AS source_file,
+			MIN(ts_unix) AS first_seen_unix,
+			MAX(ts_unix) AS last_seen_unix,
+			COUNT(*) AS turns,
+			COALESCE(SUM(input_tokens), 0) AS input_tokens,
+			COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+			COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
+			COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+			COALESCE(SUM(output_tokens), 0) AS output_tokens,
+			COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
+			COALESCE(SUM(prompt_tokens + output_tokens), 0) AS observed_tokens,
+			COALESCE(SUM(tool_calls), 0) AS tool_calls,
+			COALESCE(SUM(tool_errors), 0) AS tool_errors,
+			COUNT(cost_usd) AS reported_cost_rows,
+			COALESCE(SUM(cost_usd), 0) AS reported_cost_usd
+		FROM enriched
+		GROUP BY harness, session_id
+	)`
+}
+
+func querySessionHarnessCounts(ctx context.Context, db *sql.DB, cte, postWhere string, args []any) ([]SessionHarnessCount, int64, error) {
+	rows, err := db.QueryContext(
+		ctx,
+		cte+" SELECT harness, COUNT(*) AS n FROM sessions"+postWhere+" GROUP BY harness ORDER BY n DESC, harness ASC",
+		args...,
+	)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	counts := []SessionHarnessCount{}
+	var total int64
+	for rows.Next() {
+		var c SessionHarnessCount
+		if err := rows.Scan(&c.Harness, &c.Sessions); err != nil {
+			return nil, 0, err
+		}
+		counts = append(counts, c)
+		total += c.Sessions
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return counts, total, nil
 }
 
 // priceSessions computes query-time API-equivalent cost estimates for the

@@ -8,6 +8,7 @@ import {
   filterSignature,
   openSessionLogs,
   setRange,
+  setSelection,
   setSessionsPage,
   setSessionsPageSize,
   setSessionsSearch,
@@ -19,6 +20,7 @@ import { sessionRowKey, useSessions } from '@/composables/useSessions'
 import { t } from '@/i18n'
 import { exact, fmt, fmtTime, shortId } from '@/lib/format'
 import { harnessBadgeClass } from '@/lib/harness'
+import { escapeTupleSegment, splitTuple } from '@/lib/hierarchy'
 import { groupSessionsByWorkspace } from '@/lib/workspaces'
 
 const { page, loading, error, openKey, load, openDrawer, emptySessionsMessage } = useSessions()
@@ -65,33 +67,80 @@ function commitSearch() {
 
 const rows = computed(() => page.value?.rows ?? [])
 
-// Local sidebar harness quick-filter (narrows currently loaded page without mutating URL).
-const harnessChip = ref('')
-const harnessCounts = computed(() => {
+interface HarnessPill {
+  harness: string
+  path: string
+  count: number
+  state: '' | 'full' | 'partial'
+}
+
+/**
+ * Sidebar harness pills reflect full server-side session counts across all
+ * pages (excluding the harness/hierarchy selection itself) and write directly
+ * to the single committed `state.sel` filter so counts, URL, top FilterBar,
+ * workspace list, and pagination always agree.
+ */
+const harnessPills = computed<HarnessPill[]>(() => {
+  const result = page.value
+  if (!result) return []
+
   const counts = new Map<string, number>()
-  for (const r of rows.value) {
-    counts.set(r.harness, (counts.get(r.harness) ?? 0) + 1)
+  if (result.harness_counts !== undefined) {
+    for (const item of result.harness_counts) {
+      counts.set(item.harness, Number(item.sessions || 0))
+    }
+  } else if (result.pages <= 1) {
+    for (const r of rows.value) {
+      counts.set(r.harness, (counts.get(r.harness) ?? 0) + 1)
+    }
   }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+
+  // Keep any selected harness visible even if it currently matches 0 sessions
+  // under the active search/range/titled_only filters (stale selection).
+  const selectedHarnesses = new Set<string>()
+  for (const s of state.sel) {
+    const h = splitTuple(s)[0]
+    if (h) {
+      selectedHarnesses.add(h)
+      if (!counts.has(h)) counts.set(h, 0)
+    }
+  }
+
+  const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  return ordered.map(([harness, count]) => {
+    const path = escapeTupleSegment(harness)
+    let pillState: '' | 'full' | 'partial' = ''
+    if (state.sel.length === 1 && state.sel[0] === path) {
+      pillState = 'full'
+    } else if (selectedHarnesses.has(harness)) {
+      pillState = 'partial'
+    }
+    return { harness, path, count, state: pillState }
+  })
 })
 
-watch(rows, (list) => {
-  if (harnessChip.value && !list.some((r) => r.harness === harnessChip.value)) {
-    harnessChip.value = ''
-  }
-})
+const allHarnessTotal = computed(() => harnessPills.value.reduce((sum, item) => sum + item.count, 0))
+const showHarnessPills = computed(() => harnessPills.value.length > 1 || state.sel.length > 0)
 
-const visibleRows = computed(() =>
-  harnessChip.value ? rows.value.filter((r) => r.harness === harnessChip.value) : rows.value,
-)
+function selectAllHarnesses() {
+  if (state.sel.length > 0) setSelection([])
+}
+
+function selectHarnessPill(pill: HarnessPill) {
+  if (pill.state === 'full') {
+    setSelection([])
+  } else {
+    setSelection([pill.path])
+  }
+}
 
 const workspaces = computed(() =>
-  groupSessionsByWorkspace(visibleRows.value, t('sessions.workspace.unknown')),
+  groupSessionsByWorkspace(rows.value, t('sessions.workspace.unknown')),
 )
 
 // Keep a valid selected session so the right-hand workspace opens immediately.
 watch(
-  visibleRows,
+  rows,
   (list) => {
     if (!list.length) return
     if (!openKey.value || !list.some((r) => sessionRowKey(r) === openKey.value)) {
@@ -102,7 +151,7 @@ watch(
 )
 
 const selectedRow = computed<SessionRow | null>(
-  () => visibleRows.value.find((r) => sessionRowKey(r) === openKey.value) ?? visibleRows.value[0] ?? null,
+  () => rows.value.find((r) => sessionRowKey(r) === openKey.value) ?? rows.value[0] ?? null,
 )
 
 const collapsed = reactive<Record<string, boolean>>({})
@@ -119,11 +168,25 @@ const sortOptions = computed(() => [
 
 const sizeOptions = [20, 50, 100].map((n) => ({ label: String(n), value: n }))
 
-const countLabel = computed(() =>
-  page.value?.total
-    ? t('sessions.count', { n: exact(page.value.total), page: page.value.page, pages: page.value.pages })
-    : '',
+const isPaginated = computed(() => Boolean(page.value && (page.value.pages > 1 || page.value.page > 1)))
+
+const workspacesLabel = computed(() =>
+  isPaginated.value
+    ? t('sessions.workspacesPage', { n: exact(workspaces.value.length) })
+    : t('sessions.workspaces', { n: exact(workspaces.value.length) }),
 )
+
+const countLabel = computed(() => {
+  if (!page.value) return ''
+  if (isPaginated.value) {
+    return t('sessions.count', {
+      n: exact(page.value.total),
+      page: page.value.page,
+      pages: Math.max(1, page.value.pages),
+    })
+  }
+  return t('sessions.countSingle', { n: exact(page.value.total) })
+})
 
 function searchAllTime() {
   setRange('', '', 'all')
@@ -178,31 +241,31 @@ function searchAllTime() {
           </button>
         </div>
 
-        <div v-if="harnessCounts.length > 1" class="harness-pills">
+        <div v-if="showHarnessPills" class="harness-pills">
           <button
             type="button"
             class="h-pill"
-            :class="{ active: harnessChip === '' }"
-            @click="harnessChip = ''"
+            :class="{ active: state.sel.length === 0 }"
+            @click="selectAllHarnesses"
           >
             {{ t('sessions.harnessAll') }}
-            <span class="pill-n num">{{ rows.length }}</span>
+            <span class="pill-n num">{{ exact(allHarnessTotal) }}</span>
           </button>
           <button
-            v-for="[name, count] in harnessCounts"
-            :key="name"
+            v-for="pill in harnessPills"
+            :key="pill.harness"
             type="button"
             class="h-pill"
-            :class="{ active: harnessChip === name }"
-            @click="harnessChip = harnessChip === name ? '' : name"
+            :class="{ active: pill.state === 'full', partial: pill.state === 'partial' }"
+            @click="selectHarnessPill(pill)"
           >
-            {{ name }}
-            <span class="pill-n num">{{ count }}</span>
+            {{ pill.harness }}
+            <span class="pill-n num">{{ exact(pill.count) }}</span>
           </button>
         </div>
 
         <div class="sidebar-summary">
-          <span class="num">{{ t('sessions.workspaces', { n: exact(workspaces.length) }) }}</span>
+          <span class="num">{{ workspacesLabel }}</span>
           <span class="num">{{ countLabel }}</span>
         </div>
       </div>
@@ -261,7 +324,7 @@ function searchAllTime() {
         </div>
       </div>
 
-      <footer v-if="page && (page.pages > 1 || page.page > 1)" class="sidebar-foot">
+      <footer v-if="isPaginated && page" class="sidebar-foot">
         <NPagination
           :page="page.page"
           :page-count="Math.max(1, page.pages)"
@@ -383,6 +446,13 @@ function searchAllTime() {
 
 .h-pill.active {
   background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.h-pill.partial {
+  background: var(--accent-soft);
+  border-style: dashed;
   border-color: var(--accent);
   color: var(--accent);
 }
