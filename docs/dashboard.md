@@ -16,7 +16,8 @@ the numbers current. Top-bar tabs switch between **Overview** (`/`) and
 On Windows, a bare `harness-observer` with no arguments is `gpui`. Leading
 flags still belong to `collect`, so `harness-observer --since ...` keeps
 working. Double-clicking the `.exe` from Explorer hides the console window; a
-terminal session keeps it so the URL is visible.
+terminal session keeps it so the URL is visible. The window renders at the
+monitor's own scale and follows it when dragged to a display with another one.
 
 ```text
 --addr              listen address (loopback default; this is data about your machine)

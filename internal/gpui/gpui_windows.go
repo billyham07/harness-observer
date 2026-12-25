@@ -10,6 +10,7 @@ import (
 	"github.com/jchv/go-webview2"
 )
 
+// Window sizes at 100% scaling.
 const (
 	defaultWidth  = 1440
 	defaultHeight = 900
@@ -22,14 +23,17 @@ func open(ctx context.Context, opts Options) error {
 		return fmt.Errorf("gpui profile dir: %w", err)
 	}
 
+	enableDPIAwareness()
+	width, height := windowSize(systemDPI())
+
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     opts.Debug,
 		DataPath:  DataDir(),
 		AutoFocus: true,
 		WindowOptions: webview2.WindowOptions{
 			Title:  "Harness Observer",
-			Width:  defaultWidth,
-			Height: defaultHeight,
+			Width:  uint(width),
+			Height: uint(height),
 			Center: true,
 		},
 	})
@@ -50,8 +54,7 @@ func open(ctx context.Context, opts Options) error {
 		}
 	}()
 
-	w.SetSize(minWidth, minHeight, webview2.HintMin)
-	w.SetSize(defaultWidth, defaultHeight, webview2.HintNone)
+	placeWindow(w)
 	w.Navigate(opts.URL)
 	w.Run()
 	close(done)
