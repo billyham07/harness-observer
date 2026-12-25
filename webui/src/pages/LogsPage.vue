@@ -331,8 +331,6 @@ function jumpToSession(sessionId: string) {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: var(--container-max);
-  margin: 0 auto;
   padding: 20px var(--gutter) 44px;
 }
 

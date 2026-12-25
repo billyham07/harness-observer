@@ -45,11 +45,9 @@ onBeforeUnmount(() => stop())
       <AppHeader />
       <div class="workspace">
         <div class="masthead">
-          <div class="masthead-inner" :class="{ wide: isSessionsView }">
-            <ControlBar />
-            <FilterBar />
-            <FilterChips />
-          </div>
+          <ControlBar />
+          <FilterBar />
+          <FilterChips />
         </div>
         <div v-if="message" class="banner" role="alert">{{ message }}</div>
         <main class="page" :class="{ 'page-fixed': isSessionsView }">
@@ -78,37 +76,32 @@ onBeforeUnmount(() => stop())
   overflow: hidden;
 }
 
+/* The chrome does not scroll, but the page under it does. Reserving the same
+ * scrollbar gutter keeps their right edges on one line. */
 .masthead {
   flex: none;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-}
-
-.masthead-inner {
-  max-width: var(--container-max);
-  margin: 0 auto;
-}
-
-.masthead-inner.wide {
-  max-width: none;
 }
 
 .page {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .page-fixed {
   overflow: hidden;
+  scrollbar-gutter: auto;
   display: flex;
   flex-direction: column;
 }
 
 .banner {
-  max-width: var(--container-max);
-  width: calc(100% - var(--gutter) * 2);
-  margin: 12px auto 0;
+  margin: 12px var(--gutter) 0;
   padding: 10px 14px;
   border: 1px solid var(--error);
   border-radius: var(--r-2);

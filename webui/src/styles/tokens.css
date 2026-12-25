@@ -95,7 +95,8 @@
   --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
   --gutter: 24px;
-  --container-max: 1440px;
+  /* The report's reading width. Tables and the workbench take the window. */
+  --container-max: 1920px;
 }
 
 html[data-theme='dark'] {

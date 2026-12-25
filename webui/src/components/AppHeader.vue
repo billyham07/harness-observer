@@ -25,7 +25,6 @@ onBeforeUnmount(() => stopUpdate())
 
 const themeIcon = computed(() => (choice.value === 'light' ? 'sun' : choice.value === 'dark' ? 'moon' : 'auto'))
 const themeLabel = computed(() => `${t('theme.title')}: ${t(`theme.${choice.value}` as 'theme.auto')}`)
-const wide = computed(() => state.view === 'sessions')
 const updateBtnTitle = computed(() =>
   t('update.btnTitle', { version: updateStatus.value?.current_version || status.value?.version || 'dev' }),
 )
@@ -43,7 +42,7 @@ const statusTitle = computed(() => {
 
 <template>
   <header class="appbar">
-    <div class="appbar-inner" :class="{ wide }">
+    <div class="appbar-inner">
       <div class="brand">
         <span class="mark" aria-hidden="true">
           <i v-for="s in SERIES" :key="s.bucket" :style="{ background: `var(${s.cssVar})` }" />
@@ -109,6 +108,8 @@ const statusTitle = computed(() => {
 <style scoped>
 .appbar {
   flex: none;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   background: var(--topbar-bg);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
@@ -116,17 +117,11 @@ const statusTitle = computed(() => {
 }
 
 .appbar-inner {
-  max-width: var(--container-max);
-  margin: 0 auto;
   height: 54px;
   padding: 0 var(--gutter);
   display: flex;
   align-items: center;
   gap: 20px;
-}
-
-.appbar-inner.wide {
-  max-width: none;
 }
 
 .brand {
